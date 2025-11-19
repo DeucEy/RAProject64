@@ -20,8 +20,8 @@
 #endif
 
 #ifdef RETROACHIEVEMENTS
-#include <Project64-core/RetroAchievements.h>
 #include "../../../RAInterface/RA_Interface.h"
+#include <Project64-core/RetroAchievements.h>
 #endif
 
 #pragma warning(disable : 4355) // Disable 'this' : used in base member initializer list
@@ -34,7 +34,7 @@ CN64System::CN64System(CPlugins * Plugins, uint32_t randomizer_seed, bool SavesR
     m_SyncPlugins(nullptr),
     m_SystemEvents(*this, Plugins),
     m_MMU_VM(*this, SavesReadOnly),
-    //m_Cheats(m_MMU_VM),
+    // m_Cheats(m_MMU_VM),
     m_Reg(*this, m_SystemEvents),
     m_TLB(m_MMU_VM, m_Reg, m_Recomp),
     m_OpCodes(*this, !SyncSystem && g_Settings->LoadDword(Game_CpuType) != CPU_Interpreter && b32BitCore()),
@@ -433,7 +433,7 @@ bool CN64System::LoadFileImageIPL(const char * FileLoc)
 
     // Mark the N64DD IPL as loading
     WriteTrace(TraceN64System, TraceDebug, "Mark N64DD IPL as loading");
-    //g_Settings->SaveString(Game_File, "");
+    // g_Settings->SaveString(Game_File, "");
     g_Settings->SaveBool(GameRunning_LoadingInProgress, true);
 
     // Try to load the passed N64DD IPL
@@ -470,7 +470,7 @@ bool CN64System::LoadFileImageIPL(const char * FileLoc)
         else if (g_DDRom->CicChipID() == CIC_NUS_8401)
             g_Settings->SaveString(File_DiskIPLTOOLPath, FileLoc);
 
-        //g_Settings->SaveString(Game_File, FileLoc);
+        // g_Settings->SaveString(Game_File, FileLoc);
         g_Settings->SaveBool(GameRunning_LoadingInProgress, false);
     }
     else
@@ -495,7 +495,7 @@ bool CN64System::LoadDiskImage(const char * FileLoc, const bool Expansion)
 
     // Mark the disk as loading
     WriteTrace(TraceN64System, TraceDebug, "Mark disk as loading");
-    //g_Settings->SaveString(Game_File, "");
+    // g_Settings->SaveString(Game_File, "");
     g_Settings->SaveBool(GameRunning_LoadingInProgress, true);
 
     // Try to load the passed N64 disk
@@ -707,7 +707,7 @@ bool CN64System::SelectAndLoadFileImageIPL(Country country, bool combo)
         {
             if (!g_Rom->IsLoadedRomDDIPL())
             {
-                //g_Notify->DisplayError(MSG_FAIL_IMAGE_IPL);
+                // g_Notify->DisplayError(MSG_FAIL_IMAGE_IPL);
                 g_Notify->DisplayWarning(IPLROMError);
                 g_Settings->SaveString(IPLROMPathSetting, "");
                 return false;
@@ -737,7 +737,7 @@ bool CN64System::EmulationStarting(CThread * thread)
             if (g_Disk != nullptr)
             {
                 g_Disk->SaveDiskImage();
-                //g_Notify->DisplayError(g_Disk->GetError());
+                // g_Notify->DisplayError(g_Disk->GetError());
                 WriteTrace(TraceN64System, TraceDebug, "64DD Save Done");
             }
         }

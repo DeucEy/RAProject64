@@ -12,7 +12,7 @@
 #include <Project64-core/N64System/SystemGlobals.h>
 #include <Project64-core/Plugins/Plugin.h>
 
-#ifdef RETROACHIEVEMENTS 
+#ifdef RETROACHIEVEMENTS
 #include "RA_BuildVer.h"
 #endif
 
@@ -259,7 +259,7 @@ bool AppInit(CNotification * Notify, const char * BaseDirectory, int argc, char 
         g_Lang->LoadCurrentStrings();
         g_Enhancements = new CEnhancements();
 
-        //Create the plugin container
+        // Create the plugin container
         WriteTrace(TraceAppInit, TraceInfo, "Create plugins");
         g_Plugins = new CPlugins(Directory_Plugin, false);
 

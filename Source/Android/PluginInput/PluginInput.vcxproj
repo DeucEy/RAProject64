@@ -5,6 +5,14 @@
       <Configuration>Debug</Configuration>
       <Platform>Win32</Platform>
     </ProjectConfiguration>
+    <ProjectConfiguration Include="RA-Debug|Win32">
+      <Configuration>RA-Debug</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="RA-Release|Win32">
+      <Configuration>RA-Release</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
     <ProjectConfiguration Include="Release|Win32">
       <Configuration>Release</Configuration>
       <Platform>Win32</Platform>
@@ -27,6 +35,7 @@
   <PropertyGroup>
     <TargetName>AndroidInput</TargetName>
     <TargetName Condition="'$(Configuration)'=='Debug'">AndroidInput_d</TargetName>
+    <TargetName Condition="'$(Configuration)'=='RA-Debug'">AndroidInput_d</TargetName>
     <OutDir>$(SolutionDir)Plugin\$(Platform)\Input\</OutDir>
   </PropertyGroup>
   <ItemDefinitionGroup>

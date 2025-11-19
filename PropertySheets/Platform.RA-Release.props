@@ -4,12 +4,4 @@
     <Import Project="Platform.props" />
     <Import Project="Release.props" />
   </ImportGroup>
-  <PropertyGroup>
-    <OutDir>$(SolutionDir)bin\Release\</OutDir>
-    <IntDir>$(SolutionDir)build\Release\$(ProjectName)\</IntDir>
-  </PropertyGroup>
-  <PropertyGroup Condition="'$(Platform)'=='x64'">
-    <OutDir>$(SolutionDir)bin\Release64\</OutDir>
-    <IntDir>$(SolutionDir)build\Release64\$(ProjectName)\</IntDir>
-  </PropertyGroup>
 </Project>

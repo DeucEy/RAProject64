@@ -10,8 +10,8 @@
 #include <commctrl.h>
 
 #ifdef RETROACHIEVEMENTS
-#include <Project64-core/RetroAchievements.h>
 #include "../RAInterface/RA_Interface.h"
+#include <Project64-core/RetroAchievements.h>
 #endif
 
 void EnterLogOptions(HWND hwndOwner);
@@ -412,7 +412,7 @@ void CMainGui::Create(const char * WindowTitle)
 void CMainGui::CreateStatusBar(void)
 {
     m_hStatusWnd = (HWND)CreateStatusWindow(WS_CHILD | WS_VISIBLE, L"", m_hMainWindow, StatusBarID);
-    SendMessage((HWND)m_hStatusWnd, SB_SETTEXT, 0, (LPARAM) L"");
+    SendMessage((HWND)m_hStatusWnd, SB_SETTEXT, 0, (LPARAM)L"");
     ShowWindow(m_hStatusWnd, g_Settings->LoadBool((SettingID)UserInterface_ShowStatusBar) ? SW_SHOW : SW_HIDE);
 }
 
@@ -436,10 +436,10 @@ WPARAM CMainGui::ProcessAllMessages(void)
 #ifdef RETROACHIEVEMENTS
         if (GetForegroundWindow() == m_hMainWindow) // prevent calling ProcessAccelerator if an RA window has focus
 #endif
-        if (m_Menu->ProcessAccelerator(m_hMainWindow, &msg))
-        {
-            continue;
-        }
+            if (m_Menu->ProcessAccelerator(m_hMainWindow, &msg))
+            {
+                continue;
+            }
         TranslateMessage(&msg);
         DispatchMessage(&msg);
 
@@ -448,7 +448,8 @@ WPARAM CMainGui::ProcessAllMessages(void)
         {
             // have to use PeekMessage loop to pass controller inputs to DLL
             // only do so when the overlay is fully visible
-            do {
+            do
+            {
                 RA_ProcessInputs();
 
                 if (PeekMessage(&msg, nullptr, 0, 0, PM_NOREMOVE))
@@ -902,7 +903,7 @@ LRESULT CALLBACK CMainGui::MainGui_Proc(HWND hWnd, DWORD uMsg, WPARAM wParam, LP
                 Notify().WindowMode();
                 if (bAutoSleep() && g_BaseSystem)
                 {
-                    //System->ExternalEvent(PauseCPU_AppLostActiveDelayed );
+                    // System->ExternalEvent(PauseCPU_AppLostActiveDelayed );
                 }
                 break;
             }

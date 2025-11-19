@@ -20,11 +20,7 @@
 
 Thumbs.db
 /.vs
-/Bin/Package
-/Bin/Win32/Debug
-/Bin/Win32/Release
-/Bin/x64/Debug
-/Bin/x64/Release
+/Bin
 /build
 /Config/Cheats-User
 /Config/Enhancements-User

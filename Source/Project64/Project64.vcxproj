@@ -78,8 +78,16 @@
       <PreprocessorDefinitions Condition="'$(Configuration.Substring(0,3))'=='RA-'">RETROACHIEVEMENTS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ResourceCompile>
     <PostBuildEvent>
-      <Command Condition="'$(Configuration)'=='Release'">"$(SolutionDir)\Source\Script\clang.cmd" check</Command>
-      <Command Condition="'$(Configuration.Substring(0,3))'=='RA-'">$(ProjectDir)..\..\RAInterface\CopyOverlay.bat $(TargetDir)</Command>
+      <Command Condition="'$(Configuration)'=='Release'">call "$(SolutionDir)\Source\Script\clang.cmd" check
+xcopy "$(SolutionDir)Source\Config\Project64.cfg" "$(SolutionDir)Bin\$(Platform)\$(Configuration)\Config\Project64.cfg" /Y</Command>
+      <Command Condition="'$(Configuration.Substring(0,3))'=='RA-'">call $(ProjectDir)..\..\RAInterface\CopyOverlay.bat $(TargetDir)
+xcopy "$(SolutionDir)Source\Config\Project64.cfg" "$(SolutionDir)Bin\$(Platform)\$(Configuration)\Config\Project64.cfg" /Y</Command>
+    </PostBuildEvent>
+    <PostBuildEvent>
+      <Command Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">xcopy "$(SolutionDir)Source\Config\Project64.cfg" "$(SolutionDir)Bin\$(Platform)\$(Configuration)\Config\Project64.cfg" /Y</Command>
+    </PostBuildEvent>
+    <PostBuildEvent>
+      <Command Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">xcopy "$(SolutionDir)Source\Config\Project64.cfg" "$(SolutionDir)Bin\$(Platform)\$(Configuration)\Config\Project64.cfg" /Y</Command>
     </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemGroup>

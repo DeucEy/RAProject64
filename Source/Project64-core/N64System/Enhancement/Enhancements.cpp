@@ -291,8 +291,8 @@ void CEnhancements::LoadActive(CMipsMemoryVM * MMU, CPlugins * Plugins)
     {
 #endif
 
-    LoadActive(m_Cheats, nullptr);
-    LoadActive(m_Enhancements, Plugins);
+        LoadActive(m_Cheats, nullptr);
+        LoadActive(m_Enhancements, Plugins);
 
 #ifdef RETROACHIEVEMENTS
     }

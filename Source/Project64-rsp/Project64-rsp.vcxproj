@@ -9,6 +9,22 @@
       <Configuration>Debug</Configuration>
       <Platform>x64</Platform>
     </ProjectConfiguration>
+    <ProjectConfiguration Include="RA-Debug|Win32">
+      <Configuration>RA-Debug</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="RA-Debug|x64">
+      <Configuration>RA-Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="RA-Release|Win32">
+      <Configuration>RA-Release</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="RA-Release|x64">
+      <Configuration>RA-Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
     <ProjectConfiguration Include="Release|Win32">
       <Configuration>Release</Configuration>
       <Platform>Win32</Platform>
@@ -34,6 +50,7 @@
   <PropertyGroup>
     <TargetName>Project64-RSP</TargetName>
     <TargetName Condition="'$(Configuration)'=='Debug'">Project64-RSP_d</TargetName>
+    <TargetName Condition="'$(Configuration)'=='RA-Debug'">Project64-RSP_d</TargetName>
     <OutDir>$(SolutionDir)Plugin\$(Platform)\RSP\</OutDir>
   </PropertyGroup>
   <ItemDefinitionGroup>

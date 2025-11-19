@@ -5,8 +5,8 @@
 #include <Project64-core/AppInit.h>
 
 #ifdef RETROACHIEVEMENTS
-#include <Project64-core/RetroAchievements.h>
 #include <Project64-core/RA_BuildVer.h>
+#include <Project64-core/RetroAchievements.h>
 #endif
 
 int WINAPI WinMain(HINSTANCE /*hInstance*/, HINSTANCE /*hPrevInstance*/, LPSTR /*lpszArgs*/, int /*nWinMode*/)

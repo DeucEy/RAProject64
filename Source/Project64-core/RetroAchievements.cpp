@@ -5,17 +5,17 @@
 #include "../../RAInterface/RA_Consoles.h"
 #include "../../RAInterface/RA_Emulators.h"
 #include <Project64-core/N64System/Enhancement/Enhancements.h>
+#include <Project64-core/N64System/Mips/SystemEvents.h>
 #include <Project64-core/N64System/N64System.h>
 #include <Project64-core/N64System/SystemGlobals.h>
 #include <Project64-core/Plugin.h>
 #include <Project64-core/RA_BuildVer.h>
 #include <Project64-core/Settings.h>
-#include <Project64-core/N64System/Mips/SystemEvents.h>
 #include <Project64-plugin-spec/Input.h>
 #include <Project64/UserInterface/Debugger/debugger.h>
 
 static HWND g_hWnd = nullptr;
-static const char* g_sFileBeingLoaded = nullptr;
+static const char * g_sFileBeingLoaded = nullptr;
 static unsigned int g_nGameId = 0;
 
 static void CauseUnpause()
@@ -28,14 +28,14 @@ static void CausePause()
     g_BaseSystem->ExternalEvent(SysEvent_PauseCPU_FromMenu);
 }
 
-static int GetMenuItemIndex(HMENU hMenu, const char* pItemName)
+static int GetMenuItemIndex(HMENU hMenu, const char * pItemName)
 {
     int nIndex = 0;
     char pBuffer[256];
 
     while (nIndex < GetMenuItemCount(hMenu))
     {
-        if (GetMenuStringA(hMenu, nIndex, pBuffer, sizeof(pBuffer)-1, MF_BYPOSITION))
+        if (GetMenuStringA(hMenu, nIndex, pBuffer, sizeof(pBuffer) - 1, MF_BYPOSITION))
         {
             if (!strcmp(pItemName, pBuffer))
                 return nIndex;
@@ -58,19 +58,20 @@ void RA_RebuildMenu()
         DeleteMenu(hMainMenu, index, MF_BYPOSITION);
 
     // append RetroAchievements menu
-    AppendMenu(hMainMenu, MF_POPUP|MF_STRING, (UINT_PTR)RA_CreatePopupMenu(), TEXT("&RetroAchievements"));
+    AppendMenu(hMainMenu, MF_POPUP | MF_STRING, (UINT_PTR)RA_CreatePopupMenu(), TEXT("&RetroAchievements"));
 
     // repaint
     DrawMenuBar(g_hWnd);
 }
 
-static void GetEstimatedGameTitle(char* sNameOut)
+static void GetEstimatedGameTitle(char * sNameOut)
 {
     if (g_sFileBeingLoaded != nullptr)
     {
-        const char* sLastSlash = nullptr;
-        const char* sFilename = g_sFileBeingLoaded;
-        while (*sFilename) {
+        const char * sLastSlash = nullptr;
+        const char * sFilename = g_sFileBeingLoaded;
+        while (*sFilename)
+        {
             if (*sFilename == '\\')
                 sLastSlash = sFilename;
 
@@ -86,7 +87,7 @@ static void GetEstimatedGameTitle(char* sNameOut)
     }
 }
 
-void RA_IdentifyGame(const char* sFilename, uint8_t* pData, size_t nSize)
+void RA_IdentifyGame(const char * sFilename, uint8_t * pData, size_t nSize)
 {
     g_sFileBeingLoaded = sFilename;
     g_nGameId = RA_IdentifyRom(pData, nSize);
@@ -101,7 +102,7 @@ static void ResetEmulator()
     if (RA_HardcoreModeIsActive())
     {
         // close all of the debugger windows
-        ((CDebuggerUI*)g_Debugger)->Debug_Reset();
+        ((CDebuggerUI *)g_Debugger)->Debug_Reset();
 
         // force cheats to be reapplied (hardcore mode will prevent)
         g_Enhancements->UpdateCheats();
@@ -114,7 +115,9 @@ static void ResetEmulator()
     g_BaseSystem->ExternalEvent(SysEvent_ResetCPU_Hard);
 }
 
-static void LoadROM(const char*) {}
+static void LoadROM(const char *)
+{
+}
 
 void RA_Init(HWND hMainWindow)
 {
@@ -134,7 +137,7 @@ void RA_Init(HWND hMainWindow)
     RA_UpdateAppTitle("");
 }
 
-static unsigned int RAMBlockReader(unsigned int nAddress, unsigned char* pBuffer, unsigned int nBytes)
+static unsigned int RAMBlockReader(unsigned int nAddress, unsigned char * pBuffer, unsigned int nBytes)
 {
     memcpy(pBuffer, &g_MMU->Rdram()[nAddress], nBytes);
     return nBytes;
