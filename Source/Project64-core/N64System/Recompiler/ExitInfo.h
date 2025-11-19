@@ -10,6 +10,7 @@ enum ExitReason
 {
     ExitReason_Normal,
     ExitReason_NormalNoSysCheck,
+    ExitReason_CheckPCAlignment,
     ExitReason_DoCPUAction,
     ExitReason_COP1Unuseable,
     ExitReason_DoSysCall,
@@ -18,9 +19,12 @@ enum ExitReason
     ExitReason_TLBWriteMiss,
     ExitReason_ResetRecompCode,
     ExitReason_ExceptionOverflow,
+    ExitReason_ExceptionFloatingPoint,
     ExitReason_AddressErrorExceptionRead32,
     ExitReason_AddressErrorExceptionRead64,
+    ExitReason_AddressErrorExceptionWrite32,
     ExitReason_IllegalInstruction,
+    ExitReason_Exception,
 };
 
 struct CExitInfo

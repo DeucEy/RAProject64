@@ -8,16 +8,18 @@
 #endif
 
 class CMipsMemoryVM;
+class CRecompiler;
+class CRecompMemory;
 
 class CCodeBlock :
     public asmjit::ErrorHandler
 {
 public:
-    CCodeBlock(CMipsMemoryVM & MMU, uint32_t VAddrEnter);
+    CCodeBlock(CN64System & System, uint32_t VAddrEnter);
     ~CCodeBlock();
 
     bool Compile();
-    uint32_t Finilize(uint8_t * CompiledLocation);
+    uint32_t Finilize(CRecompMemory & RecompMem);
 
     asmjit::CodeHolder & CodeHolder(void)
     {
@@ -54,6 +56,10 @@ public:
     CRecompilerOps *& RecompilerOps()
     {
         return m_RecompilerOps;
+    }
+    CRegisters & Registers()
+    {
+        return m_Reg;
     }
     const std::string & CodeLog() const
     {
@@ -115,7 +121,9 @@ private:
     typedef std::map<uint32_t, CCodeSection *> SectionMap;
     typedef std::list<CCodeSection *> SectionList;
 
+    CRecompiler & m_Recompiler;
     CMipsMemoryVM & m_MMU;
+    CRegisters & m_Reg;
     SectionMap m_SectionMap;
     SectionList m_Sections;
     CCodeSection * m_EnterSection;

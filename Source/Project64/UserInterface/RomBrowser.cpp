@@ -289,21 +289,15 @@ void CRomBrowser::RomAddedToList(int32_t ListPos)
 
 void CRomBrowser::RomListReset(void)
 {
-    WriteTrace(TraceUserInterface, TraceDebug, "1");
     ListView_DeleteAllItems(m_hRomList);
-    WriteTrace(TraceUserInterface, TraceDebug, "2");
     InvalidateRect(m_hRomList, nullptr, TRUE);
     Sleep(100);
-    WriteTrace(TraceUserInterface, TraceDebug, "3");
     m_LastRom = UISettingsLoadStringIndex(File_RecentGameFileIndex, 0);
 
-    if (m_WatchRomDir != g_Settings->LoadStringVal(RomList_GameDir))
+    if (m_WatchRomDir != stdstr(g_Settings->LoadStringVal(RomList_GameDir)).ToUTF16())
     {
-        WriteTrace(TraceUserInterface, TraceDebug, "4");
         WatchThreadStop();
-        WriteTrace(TraceUserInterface, TraceDebug, "5");
         WatchThreadStart();
-        WriteTrace(TraceUserInterface, TraceDebug, "6");
     }
 }
 
@@ -813,9 +807,9 @@ void CRomBrowser::RomList_GetDispInfo(LPARAM pnmh)
         {
             swprintf(lpdi->item.pszText, lpdi->item.cchTextMax / sizeof(wchar_t), L"CIC-NUS-5167");
         }
-        else if (pRomInfo->CicChip == CIC_NUS_DDUS)
+        else if (pRomInfo->CicChip == CIC_NUS_8501)
         {
-            swprintf(lpdi->item.pszText, lpdi->item.cchTextMax / sizeof(wchar_t), L"CIC-NUS-????");
+            swprintf(lpdi->item.pszText, lpdi->item.cchTextMax / sizeof(wchar_t), L"CIC-NUS-8501");
         }
         else if (pRomInfo->CicChip == CIC_NUS_8401)
         {
@@ -1095,7 +1089,6 @@ void CRomBrowser::SelectRomDir(void)
 
     std::wstring title = wGS(SELECT_ROM_DIR);
 
-    WriteTrace(TraceUserInterface, TraceDebug, "1");
     stdstr RomDir = g_Settings->LoadStringVal(RomList_GameDir).c_str();
     bi.hwndOwner = m_MainWindow;
     bi.pidlRoot = nullptr;
@@ -1104,28 +1097,15 @@ void CRomBrowser::SelectRomDir(void)
     bi.ulFlags = BIF_RETURNFSANCESTORS | BIF_RETURNONLYFSDIRS | BIF_USENEWUI;
     bi.lpfn = (BFFCALLBACK)SelectRomDirCallBack;
     bi.lParam = (UINT_PTR)RomDir.c_str();
-    WriteTrace(TraceUserInterface, TraceDebug, "2");
     if ((pidl = SHBrowseForFolder(&bi)) != nullptr)
     {
-        WriteTrace(TraceUserInterface, TraceDebug, "3");
-        char Directory[_MAX_PATH];
-        if (SHGetPathFromIDListA(pidl, Directory))
+        wchar_t Directory[_MAX_PATH];
+        if (SHGetPathFromIDList(pidl, Directory))
         {
-            int32_t len = (int32_t)((UINT_PTR)strlen(Directory));
-
-            WriteTrace(TraceUserInterface, TraceDebug, "4");
-            if (Directory[len - 1] != '\\')
-            {
-                strcat(Directory, "\\");
-            }
-            WriteTrace(TraceUserInterface, TraceDebug, "5");
-            WriteTrace(TraceUserInterface, TraceDebug, "6");
-            g_Settings->SaveString(RomList_GameDir, Directory);
-            WriteTrace(TraceUserInterface, TraceDebug, "7");
-            Notify().AddRecentDir(Directory);
-            WriteTrace(TraceUserInterface, TraceDebug, "8");
+            CPath NewRomDir(stdstr().FromUTF16(Directory), "");
+            g_Settings->SaveString(RomList_GameDir, NewRomDir.GetDriveDirectory());
+            Notify().AddRecentDir(NewRomDir.GetDriveDirectory().c_str());
             RefreshRomList();
-            WriteTrace(TraceUserInterface, TraceDebug, "9");
         }
     }
 }
@@ -1263,14 +1243,14 @@ bool CRomBrowser::RomDirNeedsRefresh(void)
     bool InWatchThread = (m_WatchThreadID == GetCurrentThreadId());
 
     // Get old MD5 of file names
-    stdstr FileName = g_Settings->LoadStringVal(RomList_RomListCache);
-    if (!CPath(FileName).Exists())
+    CPath FileName = CPath(g_Settings->LoadStringVal(RomList_RomListCache)).NormalizePath(CPath::MODULE_DIRECTORY);
+    if (!FileName.Exists())
     {
         // If file does not exist then refresh the data
         return true;
     }
 
-    CFile hFile(FileName.c_str(), CFileBase::modeRead);
+    CFile hFile(FileName, CFileBase::modeRead);
     if (!hFile.IsOpen())
     {
         // Could not validate, assume it is fine
@@ -1301,41 +1281,31 @@ void CRomBrowser::WatchRomDirChanged(CRomBrowser * _this)
 {
     try
     {
-        WriteTrace(TraceUserInterface, TraceDebug, "1");
-        _this->m_WatchRomDir = g_Settings->LoadStringVal(RomList_GameDir);
-        WriteTrace(TraceUserInterface, TraceDebug, "2");
+        _this->m_WatchRomDir = stdstr(g_Settings->LoadStringVal(RomList_GameDir)).ToUTF16();
         if (_this->RomDirNeedsRefresh())
         {
-            WriteTrace(TraceUserInterface, TraceDebug, "2a");
             _this->RomDirChanged();
         }
-        WriteTrace(TraceUserInterface, TraceDebug, "3");
         HANDLE hChange[] = {
             _this->m_WatchStopEvent,
-            FindFirstChangeNotificationA(_this->m_WatchRomDir.c_str(), g_Settings->LoadBool(RomList_GameDirRecursive), FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_SIZE),
+            FindFirstChangeNotification(_this->m_WatchRomDir.c_str(), g_Settings->LoadBool(RomList_GameDirRecursive), FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_SIZE),
         };
-        WriteTrace(TraceUserInterface, TraceDebug, "4");
         for (;;)
         {
-            WriteTrace(TraceUserInterface, TraceDebug, "5");
             if (WaitForMultipleObjects(sizeof(hChange) / sizeof(hChange[0]), hChange, false, INFINITE) == WAIT_OBJECT_0)
             {
-                WriteTrace(TraceUserInterface, TraceDebug, "5a");
                 FindCloseChangeNotification(hChange[1]);
                 return;
             }
-            WriteTrace(TraceUserInterface, TraceDebug, "5b");
             if (_this->RomDirNeedsRefresh())
             {
                 _this->RomDirChanged();
             }
-            WriteTrace(TraceUserInterface, TraceDebug, "5c");
             if (!FindNextChangeNotification(hChange[1]))
             {
                 FindCloseChangeNotification(hChange[1]);
                 return;
             }
-            WriteTrace(TraceUserInterface, TraceDebug, "5d");
         }
     }
     catch (...)

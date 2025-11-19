@@ -11,9 +11,21 @@ public:
 
     void RefreshGameSettings(void);
 
+    inline static bool RspMultiThreaded(void)
+    {
+        return m_RspMultiThreaded;
+    }
     inline static bool UseHleGfx(void)
     {
         return m_UseHleGfx;
+    }
+    inline static bool UseHleAudio(void)
+    {
+        return m_UseHleAudio;
+    }
+    inline static bool bFPURegCaching(void)
+    {
+        return m_FPURegCaching;
     }
     inline static bool bRegCaching(void)
     {
@@ -43,7 +55,7 @@ public:
     {
         return m_DelayDP;
     }
-    inline static bool bDelaySI(void)
+    inline static uint32_t DelaySI(void)
     {
         return m_DelaySI;
     }
@@ -82,10 +94,6 @@ public:
     inline static bool bSMM_StoreInstruc(void)
     {
         return m_bSMM_StoreInstruc;
-    }
-    inline static bool bSMM_Protect(void)
-    {
-        return m_bSMM_Protect;
     }
     inline static bool bSMM_ValidFunc(void)
     {
@@ -137,16 +145,18 @@ private:
 
     static void EnableDiskChanged(void *);
 
-    // Settings that can be changed on the fly
+    static bool m_RspMultiThreaded;
     static bool m_UseHleGfx;
+    static bool m_UseHleAudio;
     static bool m_RegCaching;
+    static bool m_FPURegCaching;
     static bool m_bLinkBlocks;
     static uint32_t m_LookUpMode; //FUNC_LOOKUP_METHOD
     static uint32_t m_CountPerOp;
     static uint32_t m_ViRefreshRate;
     static uint32_t m_AiCountPerBytes;
     static bool m_DelayDP;
-    static bool m_DelaySI;
+    static uint32_t m_DelaySI;
     static bool m_bRandomizeSIPIInterrupts;
     static uint32_t m_RdramSize;
     static bool m_bFixedAudio;
@@ -156,7 +166,6 @@ private:
     static bool m_b32Bit;
     static bool m_RspAudioSignal;
     static bool m_bSMM_StoreInstruc;
-    static bool m_bSMM_Protect;
     static bool m_bSMM_ValidFunc;
     static bool m_bSMM_PIDMA;
     static bool m_bSMM_TLB;

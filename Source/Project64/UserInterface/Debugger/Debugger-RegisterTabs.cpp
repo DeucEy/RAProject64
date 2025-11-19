@@ -134,16 +134,16 @@ void CRegisterTabs::RefreshEdits()
 
     m_COP0Edits[0].SetValue((uint32_t)g_Reg->INDEX_REGISTER, DisplayMode::ZeroExtend);
     m_COP0Edits[1].SetValue((uint32_t)g_Reg->RANDOM_REGISTER, DisplayMode::ZeroExtend);
-    m_COP0Edits[2].SetValue((uint32_t)g_Reg->ENTRYLO0_REGISTER, DisplayMode::ZeroExtend);
-    m_COP0Edits[3].SetValue((uint32_t)g_Reg->ENTRYLO1_REGISTER, DisplayMode::ZeroExtend);
+    m_COP0Edits[2].SetValue((uint32_t)g_Reg->ENTRYLO0_REGISTER.Value, DisplayMode::ZeroExtend);
+    m_COP0Edits[3].SetValue((uint32_t)g_Reg->ENTRYLO1_REGISTER.Value, DisplayMode::ZeroExtend);
     m_COP0Edits[4].SetValue((uint32_t)g_Reg->CONTEXT_REGISTER.Value, DisplayMode::ZeroExtend);
-    m_COP0Edits[5].SetValue((uint32_t)g_Reg->PAGE_MASK_REGISTER, DisplayMode::ZeroExtend);
+    m_COP0Edits[5].SetValue((uint32_t)g_Reg->PAGE_MASK_REGISTER.Value, DisplayMode::ZeroExtend);
     m_COP0Edits[6].SetValue((uint32_t)g_Reg->WIRED_REGISTER, DisplayMode::ZeroExtend);
     m_COP0Edits[7].SetValue((uint32_t)g_Reg->BAD_VADDR_REGISTER, DisplayMode::ZeroExtend);
     m_COP0Edits[8].SetValue((uint32_t)g_Reg->COUNT_REGISTER, DisplayMode::ZeroExtend);
-    m_COP0Edits[9].SetValue((uint32_t)g_Reg->ENTRYHI_REGISTER, DisplayMode::ZeroExtend);
+    m_COP0Edits[9].SetValue((uint32_t)g_Reg->ENTRYHI_REGISTER.Value, DisplayMode::ZeroExtend);
     m_COP0Edits[10].SetValue((uint32_t)g_Reg->COMPARE_REGISTER, DisplayMode::ZeroExtend);
-    m_COP0Edits[11].SetValue((uint32_t)g_Reg->STATUS_REGISTER, DisplayMode::ZeroExtend);
+    m_COP0Edits[11].SetValue((uint32_t)g_Reg->STATUS_REGISTER.Value, DisplayMode::ZeroExtend);
     m_COP0Edits[12].SetValue((uint32_t)g_Reg->CAUSE_REGISTER.Value, DisplayMode::ZeroExtend);
     m_COP0Edits[13].SetValue((uint32_t)g_Reg->EPC_REGISTER, DisplayMode::ZeroExtend);
     m_COP0Edits[14].SetValue((uint32_t)g_Reg->CONFIG_REGISTER, DisplayMode::ZeroExtend);
@@ -313,16 +313,16 @@ void CRegisterTabs::RegisterChanged(HWND hDlg, TAB_ID srcTabId, WPARAM wParam)
     {
     case IDC_COP0_0_EDIT: g_Reg->INDEX_REGISTER = value; break;
     case IDC_COP0_1_EDIT: g_Reg->RANDOM_REGISTER = value; break;
-    case IDC_COP0_2_EDIT: g_Reg->ENTRYLO0_REGISTER = value; break;
-    case IDC_COP0_3_EDIT: g_Reg->ENTRYLO1_REGISTER = value; break;
+    case IDC_COP0_2_EDIT: g_Reg->ENTRYLO0_REGISTER.Value = value; break;
+    case IDC_COP0_3_EDIT: g_Reg->ENTRYLO1_REGISTER.Value = value; break;
     case IDC_COP0_4_EDIT: g_Reg->CONTEXT_REGISTER.Value = value; break;
-    case IDC_COP0_5_EDIT: g_Reg->PAGE_MASK_REGISTER = value; break;
+    case IDC_COP0_5_EDIT: g_Reg->PAGE_MASK_REGISTER.Value = value; break;
     case IDC_COP0_6_EDIT: g_Reg->WIRED_REGISTER = value; break;
     case IDC_COP0_7_EDIT: g_Reg->BAD_VADDR_REGISTER = value; break;
     case IDC_COP0_8_EDIT: g_Reg->COUNT_REGISTER = value; break;
-    case IDC_COP0_9_EDIT: g_Reg->ENTRYHI_REGISTER = value; break;
+    case IDC_COP0_9_EDIT: g_Reg->ENTRYHI_REGISTER.Value = value; break;
     case IDC_COP0_10_EDIT: g_Reg->COMPARE_REGISTER = value; break;
-    case IDC_COP0_11_EDIT: g_Reg->STATUS_REGISTER = value; break;
+    case IDC_COP0_11_EDIT: g_Reg->STATUS_REGISTER.Value = value; break;
     case IDC_COP0_12_EDIT: g_Reg->CAUSE_REGISTER.Value = value; break;
     case IDC_COP0_13_EDIT: g_Reg->EPC_REGISTER = value; break;
     case IDC_COP0_14_EDIT: g_Reg->CONFIG_REGISTER = value; break;
@@ -483,7 +483,7 @@ INT_PTR CALLBACK CRegisterTabs::TabProcGPR(HWND hDlg, UINT msg, WPARAM wParam, L
         WORD ctrlId = (WORD)::GetWindowLong(hWnd, GWL_ID);
 
         uint32_t Instruction;
-        m_Debugger->DebugLoad_VAddr(g_Reg->m_PROGRAM_COUNTER, Instruction);
+        m_Debugger->DebugLoad_VAddr((uint32_t)g_Reg->m_PROGRAM_COUNTER, Instruction);
         R4300iInstruction opInfo(g_Reg->m_PROGRAM_COUNTER, Instruction);
 
         bool bOpReads = false;
@@ -508,10 +508,9 @@ INT_PTR CALLBACK CRegisterTabs::TabProcGPR(HWND hDlg, UINT msg, WPARAM wParam, L
                 return (LRESULT)GetStockObject(DC_BRUSH);
             }
 
-            uint32_t nRegRead1, nRegRead2, nRegWrite;
+            uint32_t nRegRead1, nRegRead2, nRegWrite = opInfo.WritesGPR();
 
             opInfo.ReadsGPR(nRegRead1, nRegRead2);
-            opInfo.WritesGPR(nRegWrite);
 
             bOpReads = ((uint32_t)nReg == nRegRead1) || ((uint32_t)nReg == nRegRead2);
             bOpWrites = ((uint32_t)nReg == nRegWrite);

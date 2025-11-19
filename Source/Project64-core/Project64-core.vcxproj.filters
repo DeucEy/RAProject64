@@ -279,9 +279,6 @@
     <ClCompile Include="N64System\Mips\TLB.cpp">
       <Filter>Source Files\N64 System\Mips</Filter>
     </ClCompile>
-    <ClCompile Include="N64System\Interpreter\InterpreterCPU.cpp">
-      <Filter>Source Files\N64 System\Interpreter</Filter>
-    </ClCompile>
     <ClCompile Include="N64System\Interpreter\InterpreterOps.cpp">
       <Filter>Source Files\N64 System\Interpreter</Filter>
     </ClCompile>
@@ -311,9 +308,6 @@
     </ClCompile>
     <ClCompile Include="N64System\Recompiler\x86\x86RegInfo.cpp">
       <Filter>Source Files\N64 System\Recompiler\x86</Filter>
-    </ClCompile>
-    <ClCompile Include="MemoryExceptionFilter.cpp">
-      <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="N64System\Recompiler\RegBase.cpp">
       <Filter>Source Files\N64 System\Recompiler</Filter>
@@ -440,6 +434,9 @@
     </ClCompile>
     <ClCompile Include="Settings\SettingType\SettingsType-RDB.cpp">
       <Filter>Source Files\Settings\SettingType</Filter>
+    </ClCompile>
+    <ClCompile Include="N64System\Recompiler\RecompilerOps.cpp">
+      <Filter>Source Files\N64 System\Recompiler</Filter>
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
@@ -644,9 +641,6 @@
     <ClInclude Include="N64System\Mips\TLB.h">
       <Filter>Header Files\N64 System\Mips</Filter>
     </ClInclude>
-    <ClInclude Include="N64System\Interpreter\InterpreterCPU.h">
-      <Filter>Header Files\N64 System\Interpreter</Filter>
-    </ClInclude>
     <ClInclude Include="N64System\Interpreter\InterpreterOps.h">
       <Filter>Header Files\N64 System\Interpreter</Filter>
     </ClInclude>
@@ -654,9 +648,6 @@
       <Filter>Header Files\N64 System</Filter>
     </ClInclude>
     <ClInclude Include="TraceModulesProject64.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="ExceptionHandler.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="N64System\Mips\Disk.h">

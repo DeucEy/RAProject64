@@ -48,24 +48,21 @@ class CArmRecompilerOps;
 #endif
 
 class CMipsMemoryVM :
-    private R4300iOp,
-    private CGameSettings
+    private CGameSettings,
+    private CDebugSettings
 {
 public:
     CMipsMemoryVM(CN64System & System, bool SavesReadOnly);
     ~CMipsMemoryVM();
 
-    static void ReserveMemory();
-    static void FreeReservedMemory();
-
-    bool Initialize(bool SyncSystem);
+    bool Initialize(void);
     void Reset(bool EraseMemory);
 
-    uint8_t * Rdram() const
+    uint8_t *& Rdram()
     {
         return m_RDRAM;
     }
-    uint32_t RdramSize() const
+    const uint32_t & RdramSize() const
     {
         return m_AllocatedRdramSize;
     }
@@ -110,16 +107,7 @@ public:
 
     int32_t MemoryFilter(uint32_t dwExptCode, void * lpExceptionPointer);
 
-#ifndef _WIN32
-    static bool SetupSegvHandler(void);
-    static void segv_handler(int signal, siginfo_t * siginfo, void * sigcontext);
-#endif
-
     void ClearMemoryWriteMap(uint32_t VAddr, uint32_t Length);
-
-    // Protect the memory from being written to
-    void ProtectMemory(uint32_t StartVaddr, uint32_t EndVaddr);
-    void UnProtectMemory(uint32_t StartVaddr, uint32_t EndVaddr);
 
     // Functions for TLB notification
     void TLB_Mapped(uint32_t VAddr, uint32_t Len, uint32_t PAddr, bool bReadOnly);
@@ -153,6 +141,7 @@ private:
     CMipsMemoryVM(const CMipsMemoryVM &);
     CMipsMemoryVM & operator=(const CMipsMemoryVM &);
 
+    friend class R4300iOp;
 #if defined(__i386__) || defined(_M_IX86)
     friend class CX86RecompilerOps;
 #elif defined(__arm__) || defined(_M_ARM)
@@ -161,18 +150,29 @@ private:
 #endif
 
     static void RdramChanged(CMipsMemoryVM * _this);
-    static void ChangeSpStatus();
     static void ChangeMiIntrMask();
 
-    bool LB_NonMemory(uint32_t VAddr, uint8_t & Value);
-    bool LH_NonMemory(uint32_t VAddr, uint16_t & Value);
-    bool LW_NonMemory(uint32_t VAddr, uint32_t & Value);
-    bool LD_NonMemory(uint32_t VAddr, uint64_t & Value);
+    bool MemoryBreakpoint();
 
-    bool SB_NonMemory(uint32_t VAddr, uint32_t Value);
-    bool SH_NonMemory(uint32_t VAddr, uint32_t Value);
-    bool SW_NonMemory(uint32_t VAddr, uint32_t Value);
-    bool SD_NonMemory(uint32_t VAddr, uint64_t Value);
+    bool LB_VAddr32(uint32_t VAddr, uint8_t & Value);
+    bool LH_VAddr32(uint32_t VAddr, uint16_t & Value);
+    bool LW_VAddr32(uint32_t VAddr, uint32_t & Value);
+    bool LD_VAddr32(uint32_t VAddr, uint64_t & Value);
+
+    bool LB_PhysicalAddress(uint32_t PAddr, uint8_t & Value);
+    bool LH_PhysicalAddress(uint32_t PAddr, uint16_t & Value);
+    bool LW_PhysicalAddress(uint32_t PAddr, uint32_t & Value);
+    bool LD_PhysicalAddress(uint32_t PAddr, uint64_t & Value);
+
+    bool SB_VAddr32(uint32_t VAddr, uint32_t Value);
+    bool SH_VAddr32(uint32_t VAddr, uint32_t Value);
+    bool SW_VAddr32(uint32_t VAddr, uint32_t Value);
+    bool SD_VAddr32(uint32_t VAddr, uint64_t Value);
+
+    bool SB_PhysicalAddress(uint32_t PAddr, uint32_t Value);
+    bool SH_PhysicalAddress(uint32_t PAddr, uint32_t Value);
+    bool SW_PhysicalAddress(uint32_t PAddr, uint32_t Value);
+    bool SD_PhysicalAddress(uint32_t PAddr, uint64_t Value);
 
 #if defined(__i386__) || defined(_M_IX86)
 
@@ -197,9 +197,9 @@ private:
 #endif
     void FreeMemory();
 
-    static uint8_t *m_Reserve1, *m_Reserve2;
     CN64System & m_System;
     CRegisters & m_Reg;
+    CTLB & m_TLB;
     AudioInterfaceHandler m_AudioInterfaceHandler;
     CartridgeDomain1Address1Handler m_CartridgeDomain1Address1Handler;
     CartridgeDomain1Address3Handler m_CartridgeDomain1Address3Handler;

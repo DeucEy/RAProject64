@@ -62,10 +62,12 @@ enum SettingID
     Setting_Enhancement,
     Setting_DiskSaveType,
     Setting_UpdateControllerOnRefresh,
+    Setting_AllocatedRdramSize,
 
     // Default settings
     Default_RDRamSizeUnknown,
     Default_RDRamSizeKnown,
+    Default_RspMultiThreaded,
     Default_UseHleGfx,
     Default_ViRefreshRate,
     Default_AiCountPerBytes,
@@ -73,8 +75,8 @@ enum SettingID
     Default_SyncViaAudio,
     Default_FixedAudio,
     Default_RandomizeSIPIInterrupts,
-    Default_SMM_Protect_Memory,
     Default_DiskSeekTiming,
+    Default_OverClockModifier,
 
     // RDB settings
     Rdb_GoodName,
@@ -92,17 +94,18 @@ enum SettingID
     Rdb_TLB_VAddrStart,
     Rdb_TLB_VAddrLen,
     Rdb_TLB_PAddrStart,
+    Rdb_RspMultiThreaded,
     Rdb_UseHleGfx,
     Rdb_UseHleAudio,
     Rdb_ScreenHertz,
     Rdb_FuncLookupMode,
     Rdb_RegCache,
+    Rdb_FpuRegCache,
     Rdb_BlockLinking,
     Rdb_SMM_StoreInstruc,
     Rdb_SMM_Cache,
     Rdb_SMM_PIDMA,
     Rdb_SMM_TLB,
-    Rdb_SMM_Protect,
     Rdb_SMM_ValidFunc,
     Rdb_ViRefreshRate,
     Rdb_AiCountPerBytes,
@@ -113,6 +116,7 @@ enum SettingID
     Rdb_RandomizeSIPIInterrupts,
     Rdb_RPCKey,
     Rdb_DiskSeekTiming,
+    Rdb_OverClockModifier,
 
     // Individual game settings
     Game_IniKey,
@@ -138,7 +142,6 @@ enum SettingID
     Game_SyncViaAudio,
     Game_32Bit,
     Game_SMM_Cache,
-    Game_SMM_Protect,
     Game_SMM_ValidFunc,
     Game_SMM_PIDMA,
     Game_SMM_TLB,
@@ -152,9 +155,11 @@ enum SettingID
     Game_FastSP,
     Game_FuncLookupMode,
     Game_RegCache,
+    Game_FPURegCache,
     Game_BlockLinking,
     Game_ScreenHertz,
     Game_RspAudioSignal,
+    Game_RspMultiThreaded,
     Game_UseHleGfx,
     Game_UseHleAudio,
     Game_ViRefreshRate,
@@ -238,6 +243,7 @@ enum SettingID
     // Debugger
     Debugger_Enabled,
     Debugger_EndOnPermLoop,
+    Debugger_FpuExceptionInRecompiler,
     Debugger_BreakOnUnhandledMemory,
     Debugger_BreakOnAddressError,
     Debugger_StepOnBreakOpCode,
@@ -264,6 +270,8 @@ enum SettingID
     Debugger_IntrBreakpoints,
     Debugger_RcpIntrBreakpoints,
     Debugger_AutorunScripts,
+    Debugger_TrackCPUStepStarted,
+    Debugger_TrackCPUStepEnded,
 
     // Trace
     Debugger_TraceMD5,
@@ -284,10 +292,8 @@ enum SettingID
     Debugger_TraceRegisterCache,
     Debugger_TraceRecompiler,
     Debugger_TraceTLB,
-    Debugger_TraceProtectedMEM,
     Debugger_TraceUserInterface,
     Debugger_TraceRomList,
-    Debugger_TraceExceptionHandler,
 
     // Plugins
     Plugin_RSP_Current,
@@ -299,6 +305,7 @@ enum SettingID
     Plugin_AUDIO_CurVer,
     Plugin_CONT_Current,
     Plugin_CONT_CurVer,
+    Plugin_RspMultiThreaded,
     Plugin_UseHleGfx,
     Plugin_UseHleAudio,
     Plugin_EnableAudio,

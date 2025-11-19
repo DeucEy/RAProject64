@@ -1,17 +1,17 @@
 #include "stdafx.h"
 
-#include <Project64-core/ExceptionHandler.h>
-#include <Project64-core/N64System/Interpreter/InterpreterCPU.h>
 #include <Project64-core/N64System/N64System.h>
 #include <Project64-core/N64System/Recompiler/Recompiler.h>
 #include <Project64-core/N64System/SystemGlobals.h>
 
-CRecompiler::CRecompiler(CMipsMemoryVM & MMU, CRegisters & Registers, bool & EndEmulation) :
-    m_MMU(MMU),
-    m_Registers(Registers),
+CRecompiler::CRecompiler(CN64System & System, bool & EndEmulation) :
+    m_System(System),
+    m_MMU(System.m_MMU_VM),
+    m_Reg(System.m_Reg),
+    m_TLB(System.m_TLB),
     m_EndEmulation(EndEmulation),
     m_MemoryStack(0),
-    PROGRAM_COUNTER(Registers.m_PROGRAM_COUNTER),
+    PROGRAM_COUNTER(System.m_Reg.m_PROGRAM_COUNTER),
     m_LogFile(nullptr)
 {
     CFunctionMap::AllocateMemory();
@@ -41,38 +41,31 @@ void CRecompiler::Run()
     }
     m_EndEmulation = false;
 
-    __except_try()
+    if (m_System.LookUpMode() == FuncFind_VirtualLookup)
     {
-        if (g_System->LookUpMode() == FuncFind_VirtualLookup)
+        if (m_System.bSMM_ValidFunc())
         {
-            if (g_System->bSMM_ValidFunc())
-            {
-                RecompilerMain_VirtualTable_validate();
-            }
-            else
-            {
-                RecompilerMain_VirtualTable();
-            }
-        }
-        else if (g_System->LookUpMode() == FuncFind_ChangeMemory)
-        {
-            RecompilerMain_ChangeMemory();
+            RecompilerMain_VirtualTable_validate();
         }
         else
         {
-            if (g_System->bSMM_ValidFunc())
-            {
-                RecompilerMain_Lookup_validate();
-            }
-            else
-            {
-                RecompilerMain_Lookup();
-            }
+            RecompilerMain_VirtualTable();
         }
     }
-    __except_catch()
+    else if (m_System.LookUpMode() == FuncFind_ChangeMemory)
     {
-        g_Notify->DisplayError(MSG_UNKNOWN_MEM_ACTION);
+        RecompilerMain_ChangeMemory();
+    }
+    else
+    {
+        if (m_System.bSMM_ValidFunc())
+        {
+            RecompilerMain_Lookup_validate();
+        }
+        else
+        {
+            RecompilerMain_Lookup();
+        }
     }
 
     WriteTrace(TraceRecompiler, TraceDebug, "Done");
@@ -81,23 +74,25 @@ void CRecompiler::Run()
 void CRecompiler::RecompilerMain_VirtualTable()
 {
     bool & Done = m_EndEmulation;
-    uint32_t & PC = PROGRAM_COUNTER;
+    uint64_t & PC = PROGRAM_COUNTER;
 
     while (!Done)
     {
-        if (!m_MMU.ValidVaddr(PC))
+        if (!m_MMU.ValidVaddr((uint32_t)PC))
         {
-            m_Registers.DoTLBReadMiss(false, PC);
-            if (!m_MMU.ValidVaddr(PC))
+            m_Reg.TriggerAddressException(PC, EXC_RMISS);
+            PC = m_System.m_JumpToLocation;
+            m_System.m_PipelineStage = PIPELINE_STAGE_NORMAL;
+            if (!m_MMU.ValidVaddr((uint32_t)PC))
             {
-                g_Notify->DisplayError(stdstr_f("Failed to translate PC to a PAddr: %X\n\nEmulation stopped", PC).c_str());
+                g_Notify->DisplayError(stdstr_f("Failed to translate PC to a PAddr: %X\n\nEmulation stopped", (uint32_t)PC).c_str());
                 return;
             }
             continue;
         }
 
-        PCCompiledFunc_TABLE & table = FunctionTable()[PC >> 0xC];
-        uint32_t TableEntry = (PC & 0xFFF) >> 2;
+        PCCompiledFunc_TABLE & table = FunctionTable()[(uint32_t)PC >> 0xC];
+        uint32_t TableEntry = ((uint32_t)PC & 0xFFF) >> 2;
         if (table)
         {
             CCompiledFunc * info = table[TableEntry];
@@ -122,11 +117,6 @@ void CRecompiler::RecompilerMain_VirtualTable()
                 g_Notify->FatalError(MSG_MEM_ALLOC_ERROR);
             }
             memset(table, 0, sizeof(PCCompiledFunc) * (0x1000 >> 2));
-            if (g_System->bSMM_Protect())
-            {
-                WriteTrace(TraceRecompiler, TraceError, "Create Table (%X): Index = %d", table, PC >> 0xC);
-                m_MMU.ProtectMemory(PC & ~0xFFF, PC | 0xFFF);
-            }
         }
 
         table[TableEntry] = info;
@@ -145,17 +135,19 @@ void CRecompiler::RecompilerMain_Lookup()
 
     while (!m_EndEmulation)
     {
-        if (!m_MMU.VAddrToPAddr(PROGRAM_COUNTER, PhysicalAddr))
+        if (!m_MMU.VAddrToPAddr((uint32_t)PROGRAM_COUNTER, PhysicalAddr))
         {
-            m_Registers.DoTLBReadMiss(false, PROGRAM_COUNTER);
-            if (!m_MMU.VAddrToPAddr(PROGRAM_COUNTER, PhysicalAddr))
+            m_Reg.TriggerAddressException(PROGRAM_COUNTER, EXC_RMISS);
+            PROGRAM_COUNTER = m_System.m_JumpToLocation;
+            m_System.m_PipelineStage = PIPELINE_STAGE_NORMAL;
+            if (!m_MMU.VAddrToPAddr((uint32_t)PROGRAM_COUNTER, PhysicalAddr))
             {
                 g_Notify->DisplayError(stdstr_f("Failed to translate PC to a PAddr: %X\n\nEmulation stopped", PROGRAM_COUNTER).c_str());
                 m_EndEmulation = true;
             }
             continue;
         }
-        if (PhysicalAddr < g_System->RdramSize())
+        if (PhysicalAddr < m_System.RdramSize())
         {
             CCompiledFunc * info = JumpTable()[PhysicalAddr >> 2];
 
@@ -165,10 +157,6 @@ void CRecompiler::RecompilerMain_Lookup()
                 if (info == nullptr || m_EndEmulation)
                 {
                     break;
-                }
-                if (g_System->bSMM_Protect())
-                {
-                    m_MMU.ProtectMemory(PROGRAM_COUNTER & ~0xFFF, PROGRAM_COUNTER | 0xFFF);
                 }
                 JumpTable()[PhysicalAddr >> 2] = info;
             }
@@ -178,16 +166,16 @@ void CRecompiler::RecompilerMain_Lookup()
         {
             uint32_t opsExecuted = 0;
 
-            while (m_MMU.VAddrToPAddr(PROGRAM_COUNTER, PhysicalAddr) && PhysicalAddr >= g_System->RdramSize())
+            while (m_MMU.VAddrToPAddr((uint32_t)PROGRAM_COUNTER, PhysicalAddr) && PhysicalAddr >= m_System.RdramSize())
             {
-                CInterpreterCPU::ExecuteOps(g_System->CountPerOp());
-                opsExecuted += g_System->CountPerOp();
+                m_System.m_OpCodes.ExecuteOps(m_System.CountPerOp());
+                opsExecuted += m_System.CountPerOp();
             }
 
             if (g_SyncSystem)
             {
-                g_System->UpdateSyncCPU(g_SyncSystem, opsExecuted);
-                g_System->SyncCPU(g_SyncSystem);
+                m_System.UpdateSyncCPU(opsExecuted);
+                m_System.SyncSystem();
             }
         }
     }
@@ -197,23 +185,24 @@ void CRecompiler::RecompilerMain_Lookup_validate()
 {
     WriteTrace(TraceRecompiler, TraceInfo, "Start");
     bool & Done = m_EndEmulation;
-    uint32_t & PC = PROGRAM_COUNTER;
-
+    uint64_t & PC = PROGRAM_COUNTER;
     uint32_t PhysicalAddr;
 
     while (!Done)
     {
-        if (!m_MMU.VAddrToPAddr(PC, PhysicalAddr))
+        if (!m_MMU.VAddrToPAddr((uint32_t)PC, PhysicalAddr))
         {
-            m_Registers.DoTLBReadMiss(false, PC);
-            if (!m_MMU.VAddrToPAddr(PC, PhysicalAddr))
+            m_Reg.TriggerAddressException(PC, EXC_RMISS);
+            if (!m_MMU.VAddrToPAddr((uint32_t)PC, PhysicalAddr))
             {
                 g_Notify->DisplayError(stdstr_f("Failed to translate PC to a PAddr: %X\n\nEmulation stopped", PC).c_str());
                 Done = true;
             }
+            PROGRAM_COUNTER = m_System.m_JumpToLocation;
+            m_System.m_PipelineStage = PIPELINE_STAGE_NORMAL;
             continue;
         }
-        if (PhysicalAddr < g_System->RdramSize())
+        if (PhysicalAddr < m_System.RdramSize())
         {
             CCompiledFunc * info = JumpTable()[PhysicalAddr >> 2];
 
@@ -223,10 +212,6 @@ void CRecompiler::RecompilerMain_Lookup_validate()
                 if (info == nullptr || m_EndEmulation)
                 {
                     break;
-                }
-                if (g_System->bSMM_Protect())
-                {
-                    m_MMU.ProtectMemory(PC & ~0xFFF, PC | 0xFFF);
                 }
                 JumpTable()[PhysicalAddr >> 2] = info;
             }
@@ -255,12 +240,12 @@ void CRecompiler::RecompilerMain_Lookup_validate()
 
             if (bRecordExecutionTimes())
             {
-                uint64_t PreNonCPUTime = g_System->m_CPU_Usage.NonCPUTime();
+                uint64_t PreNonCPUTime = m_System.m_CPU_Usage.NonCPUTime();
                 HighResTimeStamp StartTime, EndTime;
                 StartTime.SetToNow();
                 (info->Function())();
                 EndTime.SetToNow();
-                uint64_t PostNonCPUTime = g_System->m_CPU_Usage.NonCPUTime();
+                uint64_t PostNonCPUTime = m_System.m_CPU_Usage.NonCPUTime();
                 uint64_t TimeTaken = EndTime.GetMicroSeconds() - StartTime.GetMicroSeconds();
                 if (PostNonCPUTime >= PreNonCPUTime)
                 {
@@ -290,16 +275,17 @@ void CRecompiler::RecompilerMain_Lookup_validate()
         {
             uint32_t opsExecuted = 0;
 
-            while (m_MMU.VAddrToPAddr(PC, PhysicalAddr) && PhysicalAddr >= g_System->RdramSize())
+            while (m_MMU.VAddrToPAddr((uint32_t)PC, PhysicalAddr) && PhysicalAddr >= m_System.RdramSize())
             {
-                CInterpreterCPU::ExecuteOps(g_System->CountPerOp());
-                opsExecuted += g_System->CountPerOp();
+                m_System.m_OpCodes.ExecuteOps(m_System.CountPerOp());
+                opsExecuted += m_System.CountPerOp();
             }
+            ResetMemoryStackPos();
 
             if (g_SyncSystem)
             {
-                g_System->UpdateSyncCPU(g_SyncSystem, opsExecuted);
-                g_System->SyncCPU(g_SyncSystem);
+                m_System.UpdateSyncCPU(opsExecuted);
+                m_System.SyncSystem();
             }
         }
     }
@@ -342,19 +328,22 @@ void CRecompiler::RecompilerMain_ChangeMemory()
 
 CCompiledFunc * CRecompiler::CompileCode()
 {
-    WriteTrace(TraceRecompiler, TraceDebug, "Start (PC: %X)", PROGRAM_COUNTER);
-
-    uint32_t pAddr = 0;
-    if (!m_MMU.VAddrToPAddr(PROGRAM_COUNTER, pAddr))
+    if (g_ModuleLogLevel[TraceRecompiler] >= TraceDebug)
     {
-        WriteTrace(TraceRecompiler, TraceError, "Failed to translate %X", PROGRAM_COUNTER);
+        WriteTrace(TraceRecompiler, TraceDebug, "Start (PC: %016llX)", PROGRAM_COUNTER);
+        m_RecompStartTime.SetToNow();
+    }
+    uint32_t pAddr = 0;
+    if (!m_MMU.VAddrToPAddr((uint32_t)PROGRAM_COUNTER, pAddr))
+    {
+        WriteTrace(TraceRecompiler, TraceError, "Failed to translate %016llX", PROGRAM_COUNTER);
         return nullptr;
     }
 
-    CCompiledFuncList::iterator iter = m_Functions.find(PROGRAM_COUNTER);
+    CCompiledFuncList::iterator iter = m_Functions.find((uint32_t)PROGRAM_COUNTER);
     if (iter != m_Functions.end())
     {
-        WriteTrace(TraceRecompiler, TraceInfo, "Existing functions for address (Program Counter: %X pAddr: %X)", PROGRAM_COUNTER, pAddr);
+        WriteTrace(TraceRecompiler, TraceInfo, "Existing functions for address (Program Counter: %016llX pAddr: %X)", PROGRAM_COUNTER, pAddr);
         for (CCompiledFunc * Func = iter->second; Func != nullptr; Func = Func->Next())
         {
             uint32_t PAddr;
@@ -364,30 +353,32 @@ CCompiledFunc * CRecompiler::CompileCode()
                 MD5(m_MMU.Rdram() + PAddr, (Func->MaxPC() - Func->MinPC()) + 4).get_digest(Hash);
                 if (memcmp(Hash.digest, Func->Hash().digest, sizeof(Hash.digest)) == 0)
                 {
-                    WriteTrace(TraceRecompiler, TraceInfo, "Using existing compiled code (Program Counter: %X pAddr: %X)", PROGRAM_COUNTER, pAddr);
+                    WriteTrace(TraceRecompiler, TraceInfo, "Using existing compiled code (Program Counter: %016llX pAddr: %X)", PROGRAM_COUNTER, pAddr);
                     return Func;
                 }
             }
         }
     }
 
-    CheckRecompMem();
-    WriteTrace(TraceRecompiler, TraceDebug, "Compile Block-Start: Program Counter: %X pAddr: %X", PROGRAM_COUNTER, pAddr);
+    WriteTrace(TraceRecompiler, TraceDebug, "Compile Block-Start: Program Counter: %016llX pAddr: %X", PROGRAM_COUNTER, pAddr);
 
-    CCodeBlock CodeBlock(m_MMU, PROGRAM_COUNTER);
+    CCodeBlock CodeBlock(m_System, (uint32_t)PROGRAM_COUNTER);
     if (!CodeBlock.Compile())
     {
         return nullptr;
     }
+    uint32_t CodeLen = CodeBlock.Finilize(*this);
+    if (CodeLen == 0)
+    {
+        return nullptr;
+    }
+    RecompPos() += CodeLen;
+    LogCodeBlock(CodeBlock);
 
     if (bShowRecompMemSize())
     {
         ShowMemUsed();
     }
-
-    uint32_t CodeLen = CodeBlock.Finilize(*g_RecompPos);
-    *g_RecompPos += CodeLen;
-    LogCodeBlock(CodeBlock);
 
     if (bSMM_StoreInstruc())
     {
@@ -404,66 +395,44 @@ CCompiledFunc * CRecompiler::CompileCode()
 
 #if defined(__aarch64__) || defined(__amd64__) || defined(_M_X64)
     g_Notify->BreakPoint(__FILE__, __LINE__);
-#else
+#endif
     if (g_ModuleLogLevel[TraceRecompiler] >= TraceDebug)
     {
-        WriteTrace(TraceRecompiler, TraceDebug, "Info->Function() = %X", Func->Function());
-        std::string dumpline;
-        uint32_t start_address = (uint32_t)(Func->Function()) & ~1;
-        for (uint8_t *ptr = (uint8_t *)start_address, *ptr_end = ((uint8_t *)start_address) + CodeLen; ptr < ptr_end; ptr++)
-        {
-            if (dumpline.empty())
-            {
-                dumpline += stdstr_f("%X: ", ptr);
-            }
-            dumpline += stdstr_f(" %02X", *ptr);
-            if ((((uint32_t)ptr - start_address) + 1) % 30 == 0)
-            {
-                WriteTrace(TraceRecompiler, TraceDebug, "%s", dumpline.c_str());
-                dumpline.clear();
-            }
-        }
-
-        if (!dumpline.empty())
-        {
-            WriteTrace(TraceRecompiler, TraceDebug, "%s", dumpline.c_str());
-        }
+        m_RecompEndTime.SetToNow();
+        uint32_t TimeTakenMicroseconds = (uint32_t)(m_RecompEndTime.GetMicroSeconds() - m_RecompStartTime.GetMicroSeconds());
+        uint32_t seconds = TimeTakenMicroseconds / 1000000;
+        uint32_t microseconds = TimeTakenMicroseconds % 1000000;
+        WriteTrace(TraceRecompiler, TraceDebug, "Done (TimeTaken: %u.%06u seconds)", seconds, microseconds);
     }
-#endif
-    WriteTrace(TraceRecompiler, TraceVerbose, "Done");
     return Func;
 }
 
 void CRecompiler::ClearRecompCode_Phys(uint32_t Address, int length, REMOVE_REASON Reason)
 {
-    if (g_System->LookUpMode() == FuncFind_VirtualLookup)
+    if (m_System.LookUpMode() == FuncFind_VirtualLookup)
     {
         ClearRecompCode_Virt(Address + 0x80000000, length, Reason);
         ClearRecompCode_Virt(Address + 0xA0000000, length, Reason);
 
         uint32_t VAddr, Index = 0;
-        while (g_TLB->PAddrToVAddr(Address, VAddr, Index))
+        while (m_TLB.PAddrToVAddr(Address, VAddr, Index))
         {
             WriteTrace(TraceRecompiler, TraceInfo, "ClearRecompCode Vaddr %X  len: %d", VAddr, length);
             ClearRecompCode_Virt(VAddr, length, Reason);
         }
     }
-    else if (g_System->LookUpMode() == FuncFind_PhysicalLookup)
+    else if (m_System.LookUpMode() == FuncFind_PhysicalLookup)
     {
-        if (Address < g_System->RdramSize())
+        if (Address < m_System.RdramSize())
         {
             int ClearLen = ((length + 3) & ~3);
-            if (Address + ClearLen > g_System->RdramSize())
+            if (Address + ClearLen > m_System.RdramSize())
             {
                 g_Notify->BreakPoint(__FILE__, __LINE__);
-                ClearLen = g_System->RdramSize() - Address;
+                ClearLen = m_System.RdramSize() - Address;
             }
             WriteTrace(TraceRecompiler, TraceInfo, "Resetting jump table, Addr: %X  len: %d", Address, ClearLen);
             memset((uint8_t *)JumpTable() + Address, 0, ClearLen);
-            if (g_System->bSMM_Protect())
-            {
-                m_MMU.UnProtectMemory(Address + 0x80000000, Address + 0x80000004);
-            }
         }
         else
         {
@@ -477,7 +446,7 @@ void CRecompiler::ClearRecompCode_Virt(uint32_t Address, int length, REMOVE_REAS
     uint32_t AddressIndex, WriteStart;
     int DataInBlock, DataToWrite, DataLeft;
 
-    switch (g_System->LookUpMode())
+    switch (m_System.LookUpMode())
     {
     case FuncFind_VirtualLookup:
         AddressIndex = Address >> 0xC;
@@ -495,7 +464,6 @@ void CRecompiler::ClearRecompCode_Virt(uint32_t Address, int length, REMOVE_REAS
                 WriteTrace(TraceRecompiler, TraceError, "Delete table (%X): Index = %d", table, AddressIndex);
                 delete table;
                 table = nullptr;
-                m_MMU.UnProtectMemory(Address, Address + length);
             }
 
             if (DataLeft > 0)
@@ -526,29 +494,26 @@ void CRecompiler::ResetLog()
 
 void CRecompiler::ResetMemoryStackPos()
 {
-#if defined(__aarch64__) || defined(__amd64__) || defined(_M_X64)
-    g_Notify->BreakPoint(__FILE__, __LINE__);
-#else
-    if (m_Registers.m_GPR[29].UW[0] == 0)
+    if (m_Reg.m_GPR[29].UW[0] == 0)
     {
         m_MemoryStack = 0;
         return;
     }
 
     uint32_t pAddr = 0;
-    if (m_MMU.VAddrToPAddr(m_Registers.m_GPR[29].UW[0], pAddr))
+    if (m_MMU.VAddrToPAddr(m_Reg.m_GPR[29].UW[0], pAddr))
     {
-        if (pAddr < m_MMU.RdramSize())
+        if (pAddr <= m_MMU.RdramSize())
         {
-            m_MemoryStack = (uint32_t)(m_MMU.Rdram() + pAddr);
+            m_MemoryStack = m_MMU.Rdram() + pAddr;
         }
         else if (pAddr > 0x04000000 && pAddr < 0x04001000)
         {
-            m_MemoryStack = (uint32_t)(m_MMU.Dmem() + pAddr - 0x04000000);
+            m_MemoryStack = m_MMU.Dmem() + (pAddr - 0x04000000);
         }
         else if (pAddr > 0x04001000 && pAddr < 0x04002000)
         {
-            m_MemoryStack = (uint32_t)(m_MMU.Imem() + pAddr - 0x04001000);
+            m_MemoryStack = m_MMU.Imem() + (pAddr - 0x04001000);
         }
         else
         {
@@ -557,10 +522,9 @@ void CRecompiler::ResetMemoryStackPos()
     }
     else
     {
-        WriteTrace(TraceRecompiler, TraceError, "Failed to translate SP address (%s)", m_Registers.m_GPR[29].UW[0]);
+        WriteTrace(TraceRecompiler, TraceError, "Failed to translate SP address (%s)", m_Reg.m_GPR[29].UW[0]);
         g_Notify->BreakPoint(__FILE__, __LINE__);
     }
-#endif
 }
 
 void CRecompiler::DumpFunctionTimes()
@@ -597,7 +561,7 @@ void CRecompiler::StartLog()
         StopLog();
     }
     m_LogFile = new CLog();
-    if (m_LogFile)
+    if (m_LogFile != nullptr)
     {
         if (m_LogFile->Open(LogFileName))
         {

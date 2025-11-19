@@ -10,6 +10,7 @@ class CGameRecompilePage :
         COMMAND_HANDLER_EX(IDC_CPU_TYPE, LBN_SELCHANGE, ComboBoxChanged);
         COMMAND_HANDLER_EX(IDC_FUNCFIND, LBN_SELCHANGE, ComboBoxChanged);
         COMMAND_ID_HANDLER_EX(IDC_ROM_REGCACHE, CheckBoxChanged);
+        COMMAND_ID_HANDLER_EX(IDC_ROM_FPUREGCACHE, CheckBoxChanged);
         COMMAND_ID_HANDLER_EX(IDC_ROM_FASTSP, CheckBoxChanged);
         COMMAND_ID_HANDLER_EX(IDC_BLOCK_LINKING, CheckBoxChanged);
         COMMAND_ID_HANDLER_EX(IDC_ROM_32BIT, CheckBoxChanged);
@@ -17,7 +18,6 @@ class CGameRecompilePage :
         COMMAND_ID_HANDLER_EX(IDC_SMM_DMA, CheckBoxChanged);
         COMMAND_ID_HANDLER_EX(IDC_SMM_VALIDATE, CheckBoxChanged);
         COMMAND_ID_HANDLER_EX(IDC_SMM_TLB, CheckBoxChanged);
-        COMMAND_ID_HANDLER_EX(IDC_SMM_PROTECT, CheckBoxChanged);
         COMMAND_ID_HANDLER_EX(IDC_SMM_STORE, CheckBoxChanged);
     }
     END_MSG_MAP()

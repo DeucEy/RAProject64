@@ -4,6 +4,7 @@
 #include <Project64-core/N64System/N64System.h>
 #include <Project64-core/N64System/Recompiler/Arm/ArmRecompilerOps.h>
 #include <Project64-core/N64System/Recompiler/CodeBlock.h>
+#include <Project64-core/N64System/Recompiler/Recompiler.h>
 #include <Project64-core/N64System/Recompiler/x86/x86RecompilerOps.h>
 #include <Project64-core/N64System/SystemGlobals.h>
 #include <string.h>
@@ -13,8 +14,10 @@
 extern "C" void __clear_cache_android(uint8_t * begin, uint8_t * end);
 #endif
 
-CCodeBlock::CCodeBlock(CMipsMemoryVM & MMU, uint32_t VAddrEnter) :
-    m_MMU(MMU),
+CCodeBlock::CCodeBlock(CN64System & System, uint32_t VAddrEnter) :
+    m_Recompiler(*System.m_Recomp),
+    m_MMU(System.m_MMU_VM),
+    m_Reg(System.m_Reg),
     m_VAddrEnter(VAddrEnter),
     m_VAddrFirst(VAddrEnter),
     m_VAddrLast(VAddrEnter),
@@ -34,9 +37,11 @@ CCodeBlock::CCodeBlock(CMipsMemoryVM & MMU, uint32_t VAddrEnter) :
     }
 #endif
 #if defined(__i386__) || defined(_M_IX86)
-    m_RecompilerOps = new CX86RecompilerOps(MMU, *this);
+    m_RecompilerOps = new CX86RecompilerOps(System, *this);
+#elif defined(__amd64__) || defined(_M_X64)
+    m_RecompilerOps = new CX64RecompilerOps(System, *this);
 #elif defined(__arm__) || defined(_M_ARM)
-    m_RecompilerOps = new CArmRecompilerOps(MMU, *this);
+    m_RecompilerOps = new CArmRecompilerOps(System, *this);
 #else
     g_Notify->BreakPoint(__FILE__, __LINE__);
 #endif
@@ -71,7 +76,7 @@ CCodeBlock::CCodeBlock(CMipsMemoryVM & MMU, uint32_t VAddrEnter) :
     memset(m_MemLocation, 0, sizeof(m_MemLocation));
     memset(m_MemContents, 0, sizeof(m_MemContents));
 
-    m_MemLocation[0] = (uint64_t *)MMU.MemoryPtr(VAddrEnter, 16, true);
+    m_MemLocation[0] = (uint64_t *)m_MMU.MemoryPtr(VAddrEnter, 16, true);
     if (m_MemLocation[0] != 0)
     {
         m_MemLocation[1] = m_MemLocation[0] + 1;
@@ -887,25 +892,35 @@ bool CCodeBlock::Compile()
     return true;
 }
 
-uint32_t CCodeBlock::Finilize(uint8_t * CompiledLocation)
+uint32_t CCodeBlock::Finilize(CRecompMemory & RecompMem)
 {
+    size_t codeSize = m_CodeHolder.codeSize();
+    if (!RecompMem.CheckRecompMem(codeSize))
+    {
+        return 0;
+    }
+    m_CompiledLocation = RecompMem.RecompPos();
+    m_CodeHolder.relocateToBase((uint64_t)m_CompiledLocation);
     if (CDebugSettings::bRecordRecompilerAsm())
     {
         std::string CodeLog = m_CodeLog;
         m_CodeLog.clear();
         Log("====== Code block ======");
-        Log("Native entry point: %X", CompiledLocation);
+        Log("Native entry point: %X", m_CompiledLocation);
         Log("Start of block: %X", VAddrEnter());
         Log("Number of sections: %d", NoOfSections());
+        Log("====== Asm Code ======");
+        for (uint32_t Addr = m_VAddrEnter; Addr < m_VAddrLast; Addr += 4)
+        {
+            R4300iOpcode Opcode;
+            g_MMU->MemoryValue32(Addr, Opcode.Value);
+            Log("%08X: %s", Addr, R4300iInstruction(Addr, Opcode.Value).NameAndParam().c_str());
+        }
         Log("====== Recompiled code ======");
         m_CodeLog += CodeLog;
     }
-
-    m_CompiledLocation = CompiledLocation;
-    m_CodeHolder.relocateToBase((uint64_t)m_CompiledLocation);
-    size_t codeSize = m_CodeHolder.codeSize();
     m_CodeHolder.copyFlattenedData(m_CompiledLocation, codeSize, asmjit::CopySectionFlags::kPadSectionBuffer);
-    *g_RecompPos += codeSize;
+    m_Recompiler.RecompPos() += codeSize;
 
 #if defined(ANDROID) && (defined(__arm__) || defined(_M_ARM))
     __clear_cache((uint8_t *)((uint32_t)m_CompiledLocation & ~1), m_CompiledLocation + codeSize);

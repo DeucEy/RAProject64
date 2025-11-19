@@ -14,13 +14,13 @@ CJniBridegSettings::CJniBridegSettings()
     m_RefCount += 1;
     if (m_RefCount == 1)
     {
-        g_Settings->RegisterChangeCB(GameRunning_CPU_Running,NULL,RefreshSettings);
+        g_Settings->RegisterChangeCB(GameRunning_CPU_Running, NULL, RefreshSettings);
         RefreshSettings(NULL);
     }
 
-#define ADD_SETTING(ID) m_SettingNameList.insert(SettingNameList::value_type("Core." #ID,ID));
-#define ADD_UI_SETTING(ID) m_SettingNameList.insert(SettingNameList::value_type("UISettingID." #ID,(SettingID)ID));
-#define ADD_VIDEO_SETTING(ID) m_SettingNameList.insert(SettingNameList::value_type("VideoSettingID." #ID,(SettingID)(FirstGfxSettings + ID)));
+#define ADD_SETTING(ID) m_SettingNameList.insert(SettingNameList::value_type("Core." #ID, ID));
+#define ADD_UI_SETTING(ID) m_SettingNameList.insert(SettingNameList::value_type("UISettingID." #ID, (SettingID)ID));
+#define ADD_VIDEO_SETTING(ID) m_SettingNameList.insert(SettingNameList::value_type("VideoSettingID." #ID, (SettingID)(FirstGfxSettings + ID)));
 
     ADD_SETTING(Cmd_BaseDirectory);
     ADD_SETTING(Cmd_RomFile);
@@ -70,10 +70,13 @@ CJniBridegSettings::CJniBridegSettings()
     ADD_SETTING(Setting_SyncViaAudioEnabled);
     ADD_SETTING(Setting_Enhancement);
     ADD_SETTING(Setting_DiskSaveType);
+    ADD_SETTING(Setting_UpdateControllerOnRefresh);
+    ADD_SETTING(Setting_AllocatedRdramSize);
 
     // Default settings
     ADD_SETTING(Default_RDRamSizeUnknown);
     ADD_SETTING(Default_RDRamSizeKnown);
+    ADD_SETTING(Default_RspMultiThreaded);
     ADD_SETTING(Default_UseHleGfx);
     ADD_SETTING(Default_ViRefreshRate);
     ADD_SETTING(Default_AiCountPerBytes);
@@ -81,7 +84,6 @@ CJniBridegSettings::CJniBridegSettings()
     ADD_SETTING(Default_SyncViaAudio);
     ADD_SETTING(Default_FixedAudio);
     ADD_SETTING(Default_RandomizeSIPIInterrupts);
-    ADD_SETTING(Default_SMM_Protect_Memory);
     ADD_SETTING(Default_DiskSeekTiming);
 
     // RDB settings
@@ -100,6 +102,7 @@ CJniBridegSettings::CJniBridegSettings()
     ADD_SETTING(Rdb_TLB_VAddrStart);
     ADD_SETTING(Rdb_TLB_VAddrLen);
     ADD_SETTING(Rdb_TLB_PAddrStart);
+    ADD_SETTING(Rdb_RspMultiThreaded);
     ADD_SETTING(Rdb_UseHleGfx);
     ADD_SETTING(Rdb_UseHleAudio);
     ADD_SETTING(Rdb_ScreenHertz);
@@ -110,7 +113,6 @@ CJniBridegSettings::CJniBridegSettings()
     ADD_SETTING(Rdb_SMM_Cache);
     ADD_SETTING(Rdb_SMM_PIDMA);
     ADD_SETTING(Rdb_SMM_TLB);
-    ADD_SETTING(Rdb_SMM_Protect);
     ADD_SETTING(Rdb_SMM_ValidFunc);
     ADD_SETTING(Rdb_ViRefreshRate);
     ADD_SETTING(Rdb_AiCountPerBytes);
@@ -144,7 +146,6 @@ CJniBridegSettings::CJniBridegSettings()
     ADD_SETTING(Game_SyncViaAudio);
     ADD_SETTING(Game_32Bit);
     ADD_SETTING(Game_SMM_Cache);
-    ADD_SETTING(Game_SMM_Protect);
     ADD_SETTING(Game_SMM_ValidFunc);
     ADD_SETTING(Game_SMM_PIDMA);
     ADD_SETTING(Game_SMM_TLB);
@@ -158,9 +159,11 @@ CJniBridegSettings::CJniBridegSettings()
     ADD_SETTING(Game_FastSP);
     ADD_SETTING(Game_FuncLookupMode);
     ADD_SETTING(Game_RegCache);
+    ADD_SETTING(Game_FPURegCache);
     ADD_SETTING(Game_BlockLinking);
     ADD_SETTING(Game_ScreenHertz);
     ADD_SETTING(Game_RspAudioSignal);
+    ADD_SETTING(Game_RspMultiThreaded);
     ADD_SETTING(Game_UseHleGfx);
     ADD_SETTING(Game_UseHleAudio);
     ADD_SETTING(Game_ViRefreshRate);
@@ -287,10 +290,8 @@ CJniBridegSettings::CJniBridegSettings()
     ADD_SETTING(Debugger_TraceRegisterCache);
     ADD_SETTING(Debugger_TraceRecompiler);
     ADD_SETTING(Debugger_TraceTLB);
-    ADD_SETTING(Debugger_TraceProtectedMEM);
     ADD_SETTING(Debugger_TraceUserInterface);
     ADD_SETTING(Debugger_TraceRomList);
-    ADD_SETTING(Debugger_TraceExceptionHandler);
 
     // Plugins
     ADD_SETTING(Plugin_RSP_Current);
@@ -302,6 +303,7 @@ CJniBridegSettings::CJniBridegSettings()
     ADD_SETTING(Plugin_AUDIO_CurVer);
     ADD_SETTING(Plugin_CONT_Current);
     ADD_SETTING(Plugin_CONT_CurVer);
+    ADD_SETTING(Plugin_RspMultiThreaded);
     ADD_SETTING(Plugin_UseHleGfx);
     ADD_SETTING(Plugin_UseHleAudio);
     ADD_SETTING(Plugin_EnableAudio);
@@ -464,13 +466,13 @@ CJniBridegSettings::~CJniBridegSettings()
     m_RefCount -= 1;
     if (m_RefCount == 0)
     {
-        g_Settings->UnregisterChangeCB(GameRunning_CPU_Running,NULL,RefreshSettings);
+        g_Settings->UnregisterChangeCB(GameRunning_CPU_Running, NULL, RefreshSettings);
     }
 }
 
 void CJniBridegSettings::RefreshSettings(void *)
 {
-    m_bCPURunning  = g_Settings->LoadBool(GameRunning_CPU_Running);
+    m_bCPURunning = g_Settings->LoadBool(GameRunning_CPU_Running);
 }
 
 SettingID CJniBridegSettings::TranslateSettingID(const char * SettingName)

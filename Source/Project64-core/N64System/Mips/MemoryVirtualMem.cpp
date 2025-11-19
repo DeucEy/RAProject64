@@ -2,7 +2,6 @@
 
 #include <Common\MemoryManagement.h>
 #include <Project64-core\Debugger.h>
-#include <Project64-core\ExceptionHandler.h>
 #include <Project64-core\N64System\Mips\Disk.h>
 #include <Project64-core\N64System\Mips\MemoryVirtualMem.h>
 #include <Project64-core\N64System\N64Rom.h>
@@ -10,8 +9,6 @@
 #include <Project64-core\N64System\SystemGlobals.h>
 #include <stdio.h>
 
-uint8_t * CMipsMemoryVM::m_Reserve1 = nullptr;
-uint8_t * CMipsMemoryVM::m_Reserve2 = nullptr;
 uint32_t CMipsMemoryVM::RegModValue;
 
 #pragma warning(disable : 4355) // Disable 'this' : used in base member initializer list
@@ -19,6 +16,7 @@ uint32_t CMipsMemoryVM::RegModValue;
 CMipsMemoryVM::CMipsMemoryVM(CN64System & System, bool SavesReadOnly) :
     m_System(System),
     m_Reg(System.m_Reg),
+    m_TLB(System.m_TLB),
     m_AudioInterfaceHandler(System, System.m_Reg),
     m_CartridgeDomain1Address1Handler(System.m_Reg, g_DDRom),
     m_CartridgeDomain2Address1Handler(System.m_Reg),
@@ -109,54 +107,16 @@ void CMipsMemoryVM::Reset(bool /*EraseMemory*/)
     }
 }
 
-void CMipsMemoryVM::ReserveMemory()
-{
-#if defined(__i386__) || defined(_M_IX86)
-    m_Reserve1 = (uint8_t *)AllocateAddressSpace(0x20000000, (void *)g_Settings->LoadDword(Setting_FixedRdramAddress));
-#else
-    m_Reserve1 = (uint8_t *)AllocateAddressSpace(0x20000000);
-#endif
-    m_Reserve2 = (uint8_t *)AllocateAddressSpace(0x04002000);
-}
-
-void CMipsMemoryVM::FreeReservedMemory()
-{
-    if (m_Reserve1)
-    {
-        FreeAddressSpace(m_Reserve1, 0x20000000);
-        m_Reserve1 = nullptr;
-    }
-    if (m_Reserve2)
-    {
-        FreeAddressSpace(m_Reserve2, 0x20000000);
-        m_Reserve2 = nullptr;
-    }
-}
-
-bool CMipsMemoryVM::Initialize(bool SyncSystem)
+bool CMipsMemoryVM::Initialize(void)
 {
     if (m_RDRAM != nullptr)
     {
         return true;
     }
-
-    if (!SyncSystem && m_RDRAM == nullptr && m_Reserve1 != nullptr)
-    {
-        m_RDRAM = m_Reserve1;
-        m_Reserve1 = nullptr;
-    }
-    if (SyncSystem && m_RDRAM == nullptr && m_Reserve2 != nullptr)
-    {
-        m_RDRAM = m_Reserve2;
-        m_Reserve2 = nullptr;
-    }
+    m_RDRAM = (uint8_t *)AllocateAddressSpace(0x02000000, (void *)g_Settings->LoadDword(Setting_FixedRdramAddress));
     if (m_RDRAM == nullptr)
     {
-        m_RDRAM = (uint8_t *)AllocateAddressSpace(0x20000000);
-    }
-    if (m_RDRAM == nullptr)
-    {
-        WriteTrace(TraceN64System, TraceError, "Failed to reserve RDRAM (Size: 0x%X)", 0x20000000);
+        WriteTrace(TraceN64System, TraceError, "Failed to reserve RDRAM (Size: 0x%X)", 0x02000000);
         FreeMemory();
         return false;
     }
@@ -172,6 +132,7 @@ bool CMipsMemoryVM::Initialize(bool SyncSystem)
         FreeMemory();
         return false;
     }
+    g_Settings->SaveDword(Setting_AllocatedRdramSize, m_AllocatedRdramSize);
 
     m_MemoryReadMap = new size_t[0x100000];
     if (m_MemoryReadMap == nullptr)
@@ -211,25 +172,8 @@ void CMipsMemoryVM::FreeMemory()
 {
     if (m_RDRAM)
     {
-        if (DecommitMemory(m_RDRAM, 0x20000000))
-        {
-            if (m_Reserve1 == nullptr)
-            {
-                m_Reserve1 = m_RDRAM;
-            }
-            else if (m_Reserve2 == nullptr)
-            {
-                m_Reserve2 = m_RDRAM;
-            }
-            else
-            {
-                FreeAddressSpace(m_RDRAM, 0x20000000);
-            }
-        }
-        else
-        {
-            FreeAddressSpace(m_RDRAM, 0x20000000);
-        }
+        DecommitMemory(m_RDRAM, 0x02000000);
+        FreeAddressSpace(m_RDRAM, 0x02000000);
         m_RDRAM = nullptr;
     }
     if (m_TLB_ReadMap)
@@ -363,13 +307,18 @@ bool CMipsMemoryVM::UpdateMemoryValue32(uint32_t VAddr, uint32_t Value)
 
 bool CMipsMemoryVM::LB_Memory(uint64_t VAddr, uint8_t & Value)
 {
-    if (!b32BitCore() && (uint64_t)((int32_t)VAddr) != VAddr)
+    if ((uint64_t)((int32_t)VAddr) != VAddr)
     {
-        GenerateAddressErrorException(VAddr, true);
-        return false;
+        uint32_t PAddr;
+        bool MemoryUnused;
+        if (!m_TLB.VAddrToPAddr(VAddr, PAddr, MemoryUnused))
+        {
+            m_Reg.TriggerAddressException(VAddr, MemoryUnused ? EXC_RADE : EXC_RMISS);
+            return false;
+        }
+        return LB_PhysicalAddress(PAddr, Value);
     }
     uint32_t VAddr32 = (uint32_t)VAddr;
-
     if (HaveReadBP() && g_Debugger->ReadBP8(VAddr32) && MemoryBreakpoint())
     {
         return false;
@@ -380,23 +329,28 @@ bool CMipsMemoryVM::LB_Memory(uint64_t VAddr, uint8_t & Value)
         Value = *(uint8_t *)(MemoryPtr + (VAddr32 ^ 3));
         return true;
     }
-    return LB_NonMemory(VAddr32, Value);
+    return LB_VAddr32(VAddr32, Value);
 }
 
 bool CMipsMemoryVM::LH_Memory(uint64_t VAddr, uint16_t & Value)
 {
-    if (!b32BitCore() && (uint64_t)((int32_t)VAddr) != VAddr)
+    if ((VAddr & 1) != 0)
     {
-        GenerateAddressErrorException(VAddr, true);
+        m_Reg.TriggerAddressException(VAddr, EXC_RADE);
         return false;
+    }
+    if ((uint64_t)((int32_t)VAddr) != VAddr)
+    {
+        uint32_t PAddr;
+        bool MemoryUnused;
+        if (!m_TLB.VAddrToPAddr(VAddr, PAddr, MemoryUnused))
+        {
+            m_Reg.TriggerAddressException(VAddr, MemoryUnused ? EXC_RADE : EXC_RMISS);
+            return false;
+        }
+        return LH_PhysicalAddress(PAddr, Value);
     }
     uint32_t VAddr32 = (uint32_t)VAddr;
-
-    if ((VAddr32 & 1) != 0)
-    {
-        GenerateAddressErrorException(VAddr, true);
-        return false;
-    }
     if (HaveReadBP() && g_Debugger->ReadBP16(VAddr32) && MemoryBreakpoint())
     {
         return false;
@@ -407,22 +361,28 @@ bool CMipsMemoryVM::LH_Memory(uint64_t VAddr, uint16_t & Value)
         Value = *(uint16_t *)(MemoryPtr + (VAddr32 ^ 2));
         return true;
     }
-    return LH_NonMemory(VAddr32, Value);
+    return LH_VAddr32(VAddr32, Value);
 }
 
 bool CMipsMemoryVM::LW_Memory(uint64_t VAddr, uint32_t & Value)
 {
-    if (!b32BitCore() && (uint64_t)((int32_t)VAddr) != VAddr)
+    if ((VAddr & 3) != 0)
     {
-        GenerateAddressErrorException(VAddr, true);
+        m_Reg.TriggerAddressException(VAddr, EXC_RADE);
         return false;
+    }
+    if ((uint64_t)((int32_t)VAddr) != VAddr)
+    {
+        uint32_t PAddr;
+        bool MemoryUnused;
+        if (!m_TLB.VAddrToPAddr(VAddr, PAddr, MemoryUnused))
+        {
+            m_Reg.TriggerAddressException(VAddr, MemoryUnused ? EXC_RADE : EXC_RMISS);
+            return false;
+        }
+        return LW_PhysicalAddress(PAddr, Value);
     }
     uint32_t VAddr32 = (uint32_t)VAddr;
-    if ((VAddr32 & 3) != 0)
-    {
-        GenerateAddressErrorException(VAddr, true);
-        return false;
-    }
     if (HaveReadBP() && g_Debugger->ReadBP32(VAddr32) && MemoryBreakpoint())
     {
         return false;
@@ -433,29 +393,28 @@ bool CMipsMemoryVM::LW_Memory(uint64_t VAddr, uint32_t & Value)
         Value = *(uint32_t *)(MemoryPtr + VAddr32);
         return true;
     }
-    uint32_t BaseAddress = m_TLB_ReadMap[VAddr32 >> 12];
-    if (BaseAddress == -1)
-    {
-        GenerateTLBReadException(VAddr, __FUNCTION__);
-        return false;
-    }
-    return LW_NonMemory(VAddr32, Value);
+    return LW_VAddr32(VAddr32, Value);
 }
 
 bool CMipsMemoryVM::LD_Memory(uint64_t VAddr, uint64_t & Value)
 {
-    if (!b32BitCore() && (uint64_t)((int32_t)VAddr) != VAddr)
+    if ((VAddr & 7) != 0)
     {
-        GenerateAddressErrorException(VAddr, true);
+        m_Reg.TriggerAddressException(VAddr, EXC_RADE);
         return false;
+    }
+    if ((uint64_t)((int32_t)VAddr) != VAddr)
+    {
+        uint32_t PAddr;
+        bool MemoryUnused;
+        if (!m_TLB.VAddrToPAddr(VAddr, PAddr, MemoryUnused))
+        {
+            m_Reg.TriggerAddressException(VAddr, MemoryUnused ? EXC_RADE : EXC_RMISS);
+            return false;
+        }
+        return LD_PhysicalAddress(PAddr, Value);
     }
     uint32_t VAddr32 = (uint32_t)VAddr;
-
-    if ((VAddr32 & 7) != 0)
-    {
-        GenerateAddressErrorException(VAddr, true);
-        return false;
-    }
     if (HaveReadBP() && g_Debugger->ReadBP64(VAddr32) && MemoryBreakpoint())
     {
         return false;
@@ -467,23 +426,23 @@ bool CMipsMemoryVM::LD_Memory(uint64_t VAddr, uint64_t & Value)
         *((uint32_t *)(&Value) + 0) = *(uint32_t *)(MemoryPtr + VAddr32 + 4);
         return true;
     }
-    uint32_t BaseAddress = m_TLB_ReadMap[VAddr32 >> 12];
-    if (BaseAddress == -1)
-    {
-        return false;
-    }
-    return LD_NonMemory(VAddr32, Value);
+    return LD_VAddr32(VAddr32, Value);
 }
 
 bool CMipsMemoryVM::SB_Memory(uint64_t VAddr, uint32_t Value)
 {
-    if (!b32BitCore() && (uint64_t)((int32_t)VAddr) != VAddr)
+    if ((uint64_t)((int32_t)VAddr) != VAddr)
     {
-        GenerateAddressErrorException(VAddr, false);
-        return false;
+        uint32_t PAddr;
+        bool MemoryUnused;
+        if (!m_TLB.VAddrToPAddr(VAddr, PAddr, MemoryUnused))
+        {
+            m_Reg.TriggerAddressException(VAddr, MemoryUnused ? EXC_WADE : EXC_WMISS);
+            return false;
+        }
+        return SB_PhysicalAddress(PAddr, Value);
     }
     uint32_t VAddr32 = (uint32_t)VAddr;
-
     if (HaveWriteBP() && g_Debugger->WriteBP8(VAddr32) && MemoryBreakpoint())
     {
         return false;
@@ -494,23 +453,28 @@ bool CMipsMemoryVM::SB_Memory(uint64_t VAddr, uint32_t Value)
         *(uint8_t *)(MemoryPtr + (VAddr32 ^ 3)) = (uint8_t)Value;
         return true;
     }
-    return SB_NonMemory(VAddr32, Value);
+    return SB_VAddr32(VAddr32, Value);
 }
 
 bool CMipsMemoryVM::SH_Memory(uint64_t VAddr, uint32_t Value)
 {
-    if (!b32BitCore() && (uint64_t)((int32_t)VAddr) != VAddr)
+    if ((VAddr & 1) != 0)
     {
-        GenerateAddressErrorException(VAddr, false);
+        m_Reg.TriggerAddressException(VAddr, EXC_WADE);
         return false;
+    }
+    if ((uint64_t)((int32_t)VAddr) != VAddr)
+    {
+        uint32_t PAddr;
+        bool MemoryUnused;
+        if (!m_TLB.VAddrToPAddr(VAddr, PAddr, MemoryUnused))
+        {
+            m_Reg.TriggerAddressException(VAddr, MemoryUnused ? EXC_WADE : EXC_WMISS);
+            return false;
+        }
+        return SH_PhysicalAddress(PAddr, Value);
     }
     uint32_t VAddr32 = (uint32_t)VAddr;
-
-    if ((VAddr32 & 1) != 0)
-    {
-        GenerateAddressErrorException(VAddr, false);
-        return false;
-    }
     if (HaveWriteBP() && g_Debugger->WriteBP16(VAddr32) && MemoryBreakpoint())
     {
         return false;
@@ -521,23 +485,28 @@ bool CMipsMemoryVM::SH_Memory(uint64_t VAddr, uint32_t Value)
         *(uint16_t *)(MemoryPtr + (VAddr32 ^ 2)) = (uint16_t)Value;
         return true;
     }
-    return SH_NonMemory(VAddr32, Value);
+    return SH_VAddr32(VAddr32, Value);
 }
 
 bool CMipsMemoryVM::SW_Memory(uint64_t VAddr, uint32_t Value)
 {
-    if (!b32BitCore() && (uint64_t)((int32_t)VAddr) != VAddr)
+    if ((VAddr & 3) != 0)
     {
-        GenerateAddressErrorException(VAddr, false);
+        m_Reg.TriggerAddressException(VAddr, EXC_WADE);
         return false;
+    }
+    if ((uint64_t)((int32_t)VAddr) != VAddr)
+    {
+        uint32_t PAddr;
+        bool MemoryUnused;
+        if (!m_TLB.VAddrToPAddr(VAddr, PAddr, MemoryUnused))
+        {
+            m_Reg.TriggerAddressException(VAddr, MemoryUnused ? EXC_WADE : EXC_WMISS);
+            return false;
+        }
+        return SW_PhysicalAddress(PAddr, Value);
     }
     uint32_t VAddr32 = (uint32_t)VAddr;
-
-    if ((VAddr32 & 3) != 0)
-    {
-        GenerateAddressErrorException(VAddr, false);
-        return false;
-    }
     if (HaveWriteBP() && g_Debugger->WriteBP32(VAddr32) && MemoryBreakpoint())
     {
         return false;
@@ -548,34 +517,32 @@ bool CMipsMemoryVM::SW_Memory(uint64_t VAddr, uint32_t Value)
         *(uint32_t *)(MemoryPtr + VAddr32) = Value;
         return true;
     }
-    uint32_t BaseAddress = m_TLB_ReadMap[VAddr32 >> 12];
-    if (BaseAddress == -1)
-    {
-        GenerateTLBWriteException(VAddr, __FUNCTION__);
-        return false;
-    }
-    return SW_NonMemory(VAddr32, Value);
+    return SW_VAddr32(VAddr32, Value);
 }
 
 bool CMipsMemoryVM::SD_Memory(uint64_t VAddr, uint64_t Value)
 {
-    if (!b32BitCore() && (uint64_t)((int32_t)VAddr) != VAddr)
-    {
-        GenerateAddressErrorException(VAddr, false);
-        return false;
-    }
-    uint32_t VAddr32 = (uint32_t)VAddr;
-
     if ((VAddr & 7) != 0)
     {
-        GenerateAddressErrorException(VAddr, false);
+        m_Reg.TriggerAddressException(VAddr, EXC_WADE);
         return false;
     }
+    if ((uint64_t)((int32_t)VAddr) != VAddr)
+    {
+        uint32_t PAddr;
+        bool MemoryUnused;
+        if (!m_TLB.VAddrToPAddr(VAddr, PAddr, MemoryUnused))
+        {
+            m_Reg.TriggerAddressException(VAddr, MemoryUnused ? EXC_WADE : EXC_WMISS);
+            return false;
+        }
+        return SD_PhysicalAddress(PAddr, Value);
+    }
+    uint32_t VAddr32 = (uint32_t)VAddr;
     if (HaveWriteBP() && g_Debugger->WriteBP64(VAddr32) && MemoryBreakpoint())
     {
         return false;
     }
-
     uint8_t * MemoryPtr = (uint8_t *)m_MemoryWriteMap[VAddr32 >> 12];
     if (MemoryPtr != (uint8_t *)-1)
     {
@@ -583,7 +550,7 @@ bool CMipsMemoryVM::SD_Memory(uint64_t VAddr, uint64_t Value)
         *(uint32_t *)(MemoryPtr + VAddr32 + 4) = *((uint32_t *)(&Value));
         return true;
     }
-    return SD_NonMemory(VAddr32, Value);
+    return SD_VAddr32(VAddr32, Value);
 }
 
 bool CMipsMemoryVM::ValidVaddr(uint32_t VAddr) const
@@ -601,23 +568,81 @@ bool CMipsMemoryVM::VAddrToPAddr(uint32_t VAddr, uint32_t & PAddr) const
     return true;
 }
 
-bool CMipsMemoryVM::LB_NonMemory(uint32_t VAddr, uint8_t & Value)
+bool CMipsMemoryVM::MemoryBreakpoint()
+{
+    if (g_Settings->LoadBool(Debugger_SteppingOps))
+    {
+        return false;
+    }
+    g_Settings->SaveBool(Debugger_SteppingOps, true);
+    g_Debugger->WaitForStep();
+    if (SkipOp())
+    {
+        // Skip command if instructed by the debugger
+        g_Settings->SaveBool(Debugger_SkipOp, false);
+        return true;
+    }
+    return false;
+}
+
+bool CMipsMemoryVM::LB_VAddr32(uint32_t VAddr, uint8_t & Value)
 {
     uint32_t BaseAddress = m_TLB_ReadMap[VAddr >> 12];
     if (BaseAddress == -1)
     {
-        GenerateTLBReadException(VAddr, __FUNCTION__);
+        m_Reg.TriggerAddressException((int32_t)VAddr, EXC_RMISS);
         return false;
     }
+    return LB_PhysicalAddress(BaseAddress + VAddr, Value);
+}
 
-    uint32_t PAddr = BaseAddress + VAddr;
+bool CMipsMemoryVM::LH_VAddr32(uint32_t VAddr, uint16_t & Value)
+{
+    uint32_t BaseAddress = m_TLB_ReadMap[VAddr >> 12];
+    if (BaseAddress == -1)
+    {
+        m_Reg.TriggerAddressException((int32_t)VAddr, EXC_RMISS);
+        return false;
+    }
+    return LH_PhysicalAddress(BaseAddress + VAddr, Value);
+}
+
+bool CMipsMemoryVM::LW_VAddr32(uint32_t VAddr, uint32_t & Value)
+{
+    uint32_t BaseAddress = m_TLB_ReadMap[VAddr >> 12];
+    if (BaseAddress == -1)
+    {
+        m_Reg.TriggerAddressException((int32_t)VAddr, EXC_RMISS);
+        return false;
+    }
+    return LW_PhysicalAddress(BaseAddress + VAddr, Value);
+}
+
+bool CMipsMemoryVM::LD_VAddr32(uint32_t VAddr, uint64_t & Value)
+{
+    uint32_t BaseAddress = m_TLB_ReadMap[VAddr >> 12];
+    if (BaseAddress == -1)
+    {
+        m_Reg.TriggerAddressException((int32_t)VAddr, EXC_RMISS);
+        return false;
+    }
+    return LD_PhysicalAddress(BaseAddress + VAddr, Value);
+}
+
+bool CMipsMemoryVM::LB_PhysicalAddress(uint32_t PAddr, uint8_t & Value)
+{
     uint32_t ReadAddress = PAddr & ~3;
     uint32_t Value32;
     switch (PAddr & 0xFFF00000)
     {
     case 0x1FC00000: m_PifRamHandler.Read32(ReadAddress, Value32); break;
     default:
-        if (PAddr >= 0x10000000 && PAddr < 0x20000000)
+        if (PAddr < RdramSize())
+        {
+            Value = *(uint8_t *)(m_RDRAM + (PAddr ^ 3));
+            return true;
+        }
+        else if (PAddr >= 0x10000000 && PAddr < 0x20000000)
         {
             if (!m_RomMemoryHandler.Read32(PAddr, Value32))
             {
@@ -639,23 +664,20 @@ bool CMipsMemoryVM::LB_NonMemory(uint32_t VAddr, uint8_t & Value)
     return true;
 }
 
-bool CMipsMemoryVM::LH_NonMemory(uint32_t VAddr, uint16_t & Value)
+bool CMipsMemoryVM::LH_PhysicalAddress(uint32_t PAddr, uint16_t & Value)
 {
-    uint32_t BaseAddress = m_TLB_ReadMap[VAddr >> 12];
-    if (BaseAddress == -1)
-    {
-        GenerateTLBReadException(VAddr, __FUNCTION__);
-        return false;
-    }
-
-    uint32_t PAddr = BaseAddress + VAddr;
     uint32_t ReadAddress = PAddr & ~1;
     uint32_t Value32;
     switch (PAddr & 0xFFF00000)
     {
     case 0x1FC00000: m_PifRamHandler.Read32(ReadAddress, Value32); break;
     default:
-        if (PAddr >= 0x10000000 && PAddr < 0x20000000)
+        if (PAddr < RdramSize())
+        {
+            Value = *(uint16_t *)(m_RDRAM + (PAddr ^ 2));
+            return true;
+        }
+        else if (PAddr >= 0x10000000 && PAddr < 0x20000000)
         {
             if (!m_RomMemoryHandler.Read32(PAddr, Value32))
             {
@@ -677,15 +699,8 @@ bool CMipsMemoryVM::LH_NonMemory(uint32_t VAddr, uint16_t & Value)
     return true;
 }
 
-bool CMipsMemoryVM::LW_NonMemory(uint32_t VAddr, uint32_t & Value)
+bool CMipsMemoryVM::LW_PhysicalAddress(uint32_t PAddr, uint32_t & Value)
 {
-    uint32_t BaseAddress = m_TLB_ReadMap[VAddr >> 12];
-    if (BaseAddress == -1)
-    {
-        GenerateTLBReadException(VAddr, __FUNCTION__);
-        return false;
-    }
-    uint32_t PAddr = BaseAddress + VAddr;
     switch (PAddr & 0xFFF00000)
     {
     case 0x03F00000: m_RDRAMRegistersHandler.Read32(PAddr, Value); break;
@@ -704,7 +719,11 @@ bool CMipsMemoryVM::LW_NonMemory(uint32_t VAddr, uint32_t & Value)
     case 0x1FC00000: m_PifRamHandler.Read32(PAddr, Value); break;
     case 0x1FF00000: m_CartridgeDomain1Address3Handler.Read32(PAddr, Value); break;
     default:
-        if (PAddr >= 0x10000000 && PAddr < 0x20000000)
+        if (PAddr < RdramSize())
+        {
+            Value = *(uint32_t *)(m_RDRAM + PAddr);
+        }
+        else if (PAddr >= 0x10000000 && PAddr < 0x20000000)
         {
             m_RomMemoryHandler.Read32(PAddr, Value);
         }
@@ -721,16 +740,15 @@ bool CMipsMemoryVM::LW_NonMemory(uint32_t VAddr, uint32_t & Value)
     return true;
 }
 
-bool CMipsMemoryVM::LD_NonMemory(uint32_t VAddr, uint64_t & Value)
+bool CMipsMemoryVM::LD_PhysicalAddress(uint32_t PAddr, uint64_t & Value)
 {
-    uint32_t BaseAddress = m_TLB_ReadMap[VAddr >> 12];
-    if (BaseAddress == -1)
+    if (PAddr < RdramSize())
     {
-        GenerateTLBReadException(VAddr, __FUNCTION__);
-        return false;
+        *((uint32_t *)(&Value) + 1) = *(uint32_t *)(m_RDRAM + PAddr);
+        *((uint32_t *)(&Value) + 0) = *(uint32_t *)(m_RDRAM + PAddr + 4);
+        return true;
     }
-    uint32_t PAddr = BaseAddress + VAddr;
-    if (PAddr < 0x800000)
+    else if (PAddr < 0x800000)
     {
         Value = 0;
         return true;
@@ -741,15 +759,52 @@ bool CMipsMemoryVM::LD_NonMemory(uint32_t VAddr, uint64_t & Value)
     return false;
 }
 
-bool CMipsMemoryVM::SB_NonMemory(uint32_t VAddr, uint32_t Value)
+bool CMipsMemoryVM::SB_VAddr32(uint32_t VAddr, uint32_t Value)
 {
-    uint32_t BaseAddress = m_TLB_ReadMap[VAddr >> 12];
+    uint32_t BaseAddress = m_TLB_WriteMap[VAddr >> 12];
     if (BaseAddress == -1)
     {
-        GenerateTLBWriteException(VAddr, __FUNCTION__);
+        m_Reg.TriggerAddressException((int32_t)VAddr, EXC_WMISS);
         return false;
     }
-    uint32_t PAddr = BaseAddress + VAddr;
+    return SB_PhysicalAddress(BaseAddress + VAddr, Value);
+}
+
+bool CMipsMemoryVM::SH_VAddr32(uint32_t VAddr, uint32_t Value)
+{
+    uint32_t BaseAddress = m_TLB_WriteMap[VAddr >> 12];
+    if (BaseAddress == -1)
+    {
+        m_Reg.TriggerAddressException((int32_t)VAddr, EXC_WMISS);
+        return false;
+    }
+    return SH_PhysicalAddress(BaseAddress + VAddr, Value);
+}
+
+bool CMipsMemoryVM::SW_VAddr32(uint32_t VAddr, uint32_t Value)
+{
+    uint32_t BaseAddress = m_TLB_WriteMap[VAddr >> 12];
+    if (BaseAddress == -1)
+    {
+        m_Reg.TriggerAddressException((int32_t)VAddr, EXC_WMISS);
+        return false;
+    }
+    return SW_PhysicalAddress(BaseAddress + VAddr, Value);
+}
+
+bool CMipsMemoryVM::SD_VAddr32(uint32_t VAddr, uint64_t Value)
+{
+    uint32_t BaseAddress = m_TLB_WriteMap[VAddr >> 12];
+    if (BaseAddress == -1)
+    {
+        m_Reg.TriggerAddressException((int32_t)VAddr, EXC_WMISS);
+        return false;
+    }
+    return SD_PhysicalAddress(BaseAddress + VAddr, Value);
+}
+
+bool CMipsMemoryVM::SB_PhysicalAddress(uint32_t PAddr, uint32_t Value)
+{
     switch (PAddr & 0xFFF00000)
     {
     case 0x00000000:
@@ -763,7 +818,6 @@ bool CMipsMemoryVM::SB_NonMemory(uint32_t VAddr, uint32_t Value)
         if (PAddr < RdramSize())
         {
             g_Recompiler->ClearRecompCode_Phys(PAddr & ~0xFFF, 0xFFC, CRecompiler::Remove_ProtectedMem);
-            ::ProtectMemory(m_RDRAM + (PAddr & ~0xFFF), 0xFFC, MEM_READWRITE);
             *(uint8_t *)(m_RDRAM + (PAddr ^ 3)) = (uint8_t)Value;
         }
         break;
@@ -782,15 +836,8 @@ bool CMipsMemoryVM::SB_NonMemory(uint32_t VAddr, uint32_t Value)
     return true;
 }
 
-bool CMipsMemoryVM::SH_NonMemory(uint32_t VAddr, uint32_t Value)
+bool CMipsMemoryVM::SH_PhysicalAddress(uint32_t PAddr, uint32_t Value)
 {
-    uint32_t BaseAddress = m_TLB_ReadMap[VAddr >> 12];
-    if (BaseAddress == -1)
-    {
-        GenerateTLBWriteException(VAddr, __FUNCTION__);
-        return false;
-    }
-    uint32_t PAddr = BaseAddress + VAddr;
     switch (PAddr & 0xFFF00000)
     {
     case 0x00000000:
@@ -803,17 +850,11 @@ bool CMipsMemoryVM::SH_NonMemory(uint32_t VAddr, uint32_t Value)
     case 0x00700000:
         if (PAddr < RdramSize())
         {
-            if (CGameSettings::bSMM_Protect() || CGameSettings::bSMM_StoreInstruc())
+            if (CGameSettings::bSMM_StoreInstruc())
             {
                 g_Recompiler->ClearRecompCode_Phys(PAddr & ~0xFFF, 0x1000, CRecompiler::Remove_ProtectedMem);
-                if (CGameSettings::bSMM_Protect())
-                {
-                    ::ProtectMemory(m_RDRAM + (PAddr & ~0xFFF), 0xFFC, MEM_READWRITE);
-                }
-                if (CGameSettings::bSMM_StoreInstruc())
-                {
-                    m_TLB_WriteMap[VAddr >> 12] = PAddr - VAddr;
-                }
+                m_TLB_WriteMap[(0x80000000 + PAddr) >> 12] = PAddr - (0x80000000 + PAddr);
+                m_TLB_WriteMap[(0xA0000000 + PAddr) >> 12] = PAddr - (0xA0000000 + PAddr);
                 *(uint16_t *)(m_RDRAM + (PAddr ^ 2)) = (uint16_t)Value;
             }
         }
@@ -829,21 +870,12 @@ bool CMipsMemoryVM::SH_NonMemory(uint32_t VAddr, uint32_t Value)
         {
             g_Notify->BreakPoint(__FILE__, __LINE__);
         }
-        return false;
     }
-
     return true;
 }
 
-bool CMipsMemoryVM::SW_NonMemory(uint32_t VAddr, uint32_t Value)
+bool CMipsMemoryVM::SW_PhysicalAddress(uint32_t PAddr, uint32_t Value)
 {
-    uint32_t BaseAddress = m_TLB_ReadMap[VAddr >> 12];
-    if (BaseAddress == -1)
-    {
-        GenerateTLBWriteException(VAddr, __FUNCTION__);
-        return false;
-    }
-    uint32_t PAddr = BaseAddress + VAddr;
     switch (PAddr & 0xFFF00000)
     {
     case 0x00000000:
@@ -857,18 +889,11 @@ bool CMipsMemoryVM::SW_NonMemory(uint32_t VAddr, uint32_t Value)
     case 0x00800000:
         if (PAddr < RdramSize())
         {
-            if (CGameSettings::bSMM_Protect() || CGameSettings::bSMM_StoreInstruc())
+            if (CGameSettings::bSMM_StoreInstruc())
             {
                 g_Recompiler->ClearRecompCode_Phys(PAddr & ~0xFFF, 0x1000, CRecompiler::Remove_ProtectedMem);
-                if (CGameSettings::bSMM_Protect())
-                {
-                    ::ProtectMemory(m_RDRAM + (PAddr & ~0xFFF), 0xFFC, MEM_READWRITE);
-                }
-                if (CGameSettings::bSMM_StoreInstruc())
-                {
-                    m_TLB_WriteMap[(0x80000000 + PAddr) >> 12] = PAddr - VAddr;
-                    m_TLB_WriteMap[(0xA0000000 + PAddr) >> 12] = PAddr - VAddr;
-                }
+                m_TLB_WriteMap[(0x80000000 + PAddr) >> 12] = PAddr - (0x80000000 + PAddr);
+                m_TLB_WriteMap[(0xA0000000 + PAddr) >> 12] = PAddr - (0xA0000000 + PAddr);
                 *(uint32_t *)(m_RDRAM + PAddr) = Value;
             }
         }
@@ -905,15 +930,8 @@ bool CMipsMemoryVM::SW_NonMemory(uint32_t VAddr, uint32_t Value)
     return true;
 }
 
-bool CMipsMemoryVM::SD_NonMemory(uint32_t VAddr, uint64_t Value)
+bool CMipsMemoryVM::SD_PhysicalAddress(uint32_t PAddr, uint64_t Value)
 {
-    uint32_t BaseAddress = m_TLB_ReadMap[VAddr >> 12];
-    if (BaseAddress == -1)
-    {
-        GenerateTLBWriteException(VAddr, __FUNCTION__);
-        return false;
-    }
-    uint32_t PAddr = BaseAddress + VAddr;
     switch (PAddr & 0xFFF00000)
     {
     case 0x00000000:
@@ -927,8 +945,8 @@ bool CMipsMemoryVM::SD_NonMemory(uint32_t VAddr, uint64_t Value)
         if (PAddr < RdramSize())
         {
             g_Recompiler->ClearRecompCode_Phys(PAddr & ~0xFFF, 0xFFC, CRecompiler::Remove_ProtectedMem);
-            ::ProtectMemory(m_RDRAM + (PAddr & ~0xFFF), 0xFFC, MEM_READWRITE);
-            *(uint64_t *)(m_RDRAM + PAddr) = Value;
+            *(uint32_t *)(m_RDRAM + PAddr) = *((uint32_t *)(&Value) + 1);
+            *(uint32_t *)(m_RDRAM + PAddr + 4) = *((uint32_t *)(&Value) + 0);
         }
         break;
     case 0x04000000: m_SPRegistersHandler.Write32(PAddr, (int32_t)(Value >> 32), 0xFFFFFFFF); break;
@@ -941,75 +959,23 @@ bool CMipsMemoryVM::SD_NonMemory(uint32_t VAddr, uint64_t Value)
         {
             g_Notify->BreakPoint(__FILE__, __LINE__);
         }
-        return false;
     }
-
     return true;
 }
 
 void CMipsMemoryVM::ClearMemoryWriteMap(uint32_t VAddr, uint32_t Length)
 {
-    uint32_t BaseAddress = m_TLB_ReadMap[VAddr >> 12];
+    uint32_t BaseAddress = m_TLB_WriteMap[VAddr >> 12];
     if (BaseAddress == -1)
     {
         return;
     }
-    uint32_t PAddr = m_TLB_ReadMap[VAddr >> 12] + VAddr;
+    uint32_t PAddr = m_TLB_WriteMap[VAddr >> 12] + VAddr;
     for (uint32_t i = PAddr, n = (PAddr + (Length & ~0xFFF)) + 0x1000; i < n; i += 0x1000)
     {
         m_MemoryWriteMap[(i + 0x80000000) >> 12] = (size_t)-1;
         m_MemoryWriteMap[(i + 0xA0000000) >> 12] = (size_t)-1;
     }
-}
-
-void CMipsMemoryVM::ProtectMemory(uint32_t StartVaddr, uint32_t EndVaddr)
-{
-    WriteTrace(TraceProtectedMem, TraceDebug, "StartVaddr: %08X EndVaddr: %08X", StartVaddr, EndVaddr);
-
-    if (!ValidVaddr(StartVaddr) || !ValidVaddr(EndVaddr) || EndVaddr < StartVaddr)
-    {
-        return;
-    }
-
-    int32_t Length = ((EndVaddr + 3) - StartVaddr) & ~3;
-    if (Length < 0)
-    {
-        g_Notify->BreakPoint(__FILE__, __LINE__);
-        return;
-    }
-    uint8_t * MemLoc = MemoryPtr(StartVaddr, Length, true);
-    if (MemLoc == nullptr)
-    {
-        g_Notify->BreakPoint(__FILE__, __LINE__);
-        return;
-    }
-    WriteTrace(TraceProtectedMem, TraceDebug, "Length: 0x%X", Length);
-    ::ProtectMemory(MemLoc, Length, MEM_READONLY);
-}
-
-void CMipsMemoryVM::UnProtectMemory(uint32_t StartVaddr, uint32_t EndVaddr)
-{
-    WriteTrace(TraceProtectedMem, TraceDebug, "StartVaddr: %08X EndVaddr: %08X", StartVaddr, EndVaddr);
-    if (!ValidVaddr(StartVaddr) || !ValidVaddr(EndVaddr) || EndVaddr < StartVaddr)
-    {
-        return;
-    }
-
-    int32_t Length = ((EndVaddr + 3) - StartVaddr) & ~3;
-    if (Length < 0)
-    {
-        g_Notify->BreakPoint(__FILE__, __LINE__);
-        return;
-    }
-    uint8_t * MemLoc = MemoryPtr(StartVaddr, Length, true);
-    if (MemLoc == nullptr)
-    {
-        g_Notify->BreakPoint(__FILE__, __LINE__);
-        return;
-    }
-
-    WriteTrace(TraceProtectedMem, TraceDebug, "Length: 0x%X", Length);
-    ::ProtectMemory(MemLoc, Length, MEM_READWRITE);
 }
 
 const char * CMipsMemoryVM::LabelName(uint32_t Address) const
@@ -1020,36 +986,60 @@ const char * CMipsMemoryVM::LabelName(uint32_t Address) const
 
 void CMipsMemoryVM::TLB_Mapped(uint32_t VAddr, uint32_t Len, uint32_t PAddr, bool bReadOnly)
 {
-    uint32_t VEnd = VAddr + Len;
-    for (uint32_t Address = VAddr; Address < VEnd; Address += 0x1000)
+    uint64_t VEnd = VAddr + Len;
+    for (uint64_t Address = VAddr; Address < VEnd; Address += 0x1000)
     {
-        size_t Index = Address >> 12;
+        size_t Index = (size_t)(Address >> 12);
         if ((Address - VAddr + PAddr) < m_AllocatedRdramSize)
         {
             m_MemoryReadMap[Index] = (size_t)((m_RDRAM + (Address - VAddr + PAddr)) - Address);
         }
-        m_TLB_ReadMap[Index] = ((size_t)(Address - VAddr + PAddr)) - Address;
+        m_TLB_ReadMap[Index] = (size_t)((Address - VAddr + PAddr) - Address);
         if (!bReadOnly)
         {
             if ((Address - VAddr + PAddr) < m_AllocatedRdramSize)
             {
                 m_MemoryWriteMap[Index] = (size_t)((m_RDRAM + (Address - VAddr + PAddr)) - Address);
             }
-            m_TLB_WriteMap[Index] = ((size_t)(Address - VAddr + PAddr)) - Address;
+            m_TLB_WriteMap[Index] = (size_t)((Address - VAddr + PAddr) - Address);
         }
     }
 }
 
 void CMipsMemoryVM::TLB_Unmaped(uint32_t Vaddr, uint32_t Len)
 {
-    uint32_t End = Vaddr + Len;
-    for (uint32_t Address = Vaddr; Address < End; Address += 0x1000)
+    uint64_t End = Vaddr + Len;
+    for (uint64_t Address = Vaddr; Address < End && Address >= Vaddr; Address += 0x1000)
     {
-        size_t Index = Address >> 12;
-        m_MemoryReadMap[Index] = (size_t)-1;
-        m_MemoryWriteMap[Index] = (size_t)-1;
-        m_TLB_ReadMap[Index] = (uint32_t)-1;
-        m_TLB_WriteMap[Index] = (uint32_t)-1;
+        size_t Index = (size_t)(Address >> 12);
+        if (Address >= 0x80000000 && Address < 0x80000000 + m_AllocatedRdramSize)
+        {
+            m_MemoryReadMap[Address >> 12] = (size_t)((m_RDRAM + (Address & 0x1FFFFFFF)) - Address);
+            m_MemoryWriteMap[Address >> 12] = (size_t)((m_RDRAM + (Address & 0x1FFFFFFF)) - Address);
+            m_TLB_ReadMap[Address >> 12] = (uint32_t)((Address & 0x1FFFFFFF) - Address);
+            m_TLB_WriteMap[Address >> 12] = (uint32_t)((Address & 0x1FFFFFFF) - Address);
+        }
+        else if (Address >= 0xA0000000 && Address < 0xA0000000 + m_AllocatedRdramSize)
+        {
+            m_MemoryReadMap[Address >> 12] = (size_t)((m_RDRAM + (Address & 0x1FFFFFFF)) - Address);
+            m_MemoryWriteMap[Address >> 12] = (size_t)((m_RDRAM + (Address & 0x1FFFFFFF)) - Address);
+            m_TLB_ReadMap[Address >> 12] = (uint32_t)((Address & 0x1FFFFFFF) - Address);
+            m_TLB_WriteMap[Address >> 12] = (uint32_t)((Address & 0x1FFFFFFF) - Address);
+        }
+        else if (Address >= 0x80000000 && Address < 0xC0000000)
+        {
+            m_MemoryReadMap[Index] = (size_t)-1;
+            m_MemoryWriteMap[Index] = (size_t)-1;
+            m_TLB_ReadMap[Address >> 12] = (uint32_t)((Address & 0x1FFFFFFF) - Address);
+            m_TLB_WriteMap[Address >> 12] = (uint32_t)((Address & 0x1FFFFFFF) - Address);
+        }
+        else
+        {
+            m_MemoryReadMap[Index] = (size_t)-1;
+            m_MemoryWriteMap[Index] = (size_t)-1;
+            m_TLB_ReadMap[Index] = (uint32_t)-1;
+            m_TLB_WriteMap[Index] = (uint32_t)-1;
+        }
     }
 }
 
@@ -1081,133 +1071,6 @@ void CMipsMemoryVM::RdramChanged(CMipsMemoryVM * _this)
         g_Notify->BreakPoint(__FILE__, __LINE__);
     } // However, FFFFFFFF also is a limit to RCP addressing, so we care
     _this->m_AllocatedRdramSize = (uint32_t)new_size;
-}
-
-void CMipsMemoryVM::ChangeSpStatus()
-{
-    if ((RegModValue & SP_CLR_HALT) != 0)
-    {
-        g_Reg->SP_STATUS_REG &= ~SP_STATUS_HALT;
-    }
-    if ((RegModValue & SP_SET_HALT) != 0)
-    {
-        g_Reg->SP_STATUS_REG |= SP_STATUS_HALT;
-    }
-    if ((RegModValue & SP_CLR_BROKE) != 0)
-    {
-        g_Reg->SP_STATUS_REG &= ~SP_STATUS_BROKE;
-    }
-    if ((RegModValue & SP_CLR_INTR) != 0)
-    {
-        g_Reg->MI_INTR_REG &= ~MI_INTR_SP;
-        g_Reg->m_RspIntrReg &= ~MI_INTR_SP;
-        g_Reg->CheckInterrupts();
-    }
-    if ((RegModValue & SP_SET_INTR) != 0 && HaveDebugger())
-    {
-        g_Notify->DisplayError("SP_SET_INTR");
-    }
-    if ((RegModValue & SP_CLR_SSTEP) != 0)
-    {
-        g_Reg->SP_STATUS_REG &= ~SP_STATUS_SSTEP;
-    }
-    if ((RegModValue & SP_SET_SSTEP) != 0)
-    {
-        g_Reg->SP_STATUS_REG |= SP_STATUS_SSTEP;
-    }
-    if ((RegModValue & SP_CLR_INTR_BREAK) != 0)
-    {
-        g_Reg->SP_STATUS_REG &= ~SP_STATUS_INTR_BREAK;
-    }
-    if ((RegModValue & SP_SET_INTR_BREAK) != 0)
-    {
-        g_Reg->SP_STATUS_REG |= SP_STATUS_INTR_BREAK;
-    }
-    if ((RegModValue & SP_CLR_SIG0) != 0)
-    {
-        g_Reg->SP_STATUS_REG &= ~SP_STATUS_SIG0;
-    }
-    if ((RegModValue & SP_SET_SIG0) != 0)
-    {
-        g_Reg->SP_STATUS_REG |= SP_STATUS_SIG0;
-    }
-    if ((RegModValue & SP_CLR_SIG1) != 0)
-    {
-        g_Reg->SP_STATUS_REG &= ~SP_STATUS_SIG1;
-    }
-    if ((RegModValue & SP_SET_SIG1) != 0)
-    {
-        g_Reg->SP_STATUS_REG |= SP_STATUS_SIG1;
-    }
-    if ((RegModValue & SP_CLR_SIG2) != 0)
-    {
-        g_Reg->SP_STATUS_REG &= ~SP_STATUS_SIG2;
-    }
-    if ((RegModValue & SP_SET_SIG2) != 0)
-    {
-        g_Reg->SP_STATUS_REG |= SP_STATUS_SIG2;
-    }
-    if ((RegModValue & SP_CLR_SIG3) != 0)
-    {
-        g_Reg->SP_STATUS_REG &= ~SP_STATUS_SIG3;
-    }
-    if ((RegModValue & SP_SET_SIG3) != 0)
-    {
-        g_Reg->SP_STATUS_REG |= SP_STATUS_SIG3;
-    }
-    if ((RegModValue & SP_CLR_SIG4) != 0)
-    {
-        g_Reg->SP_STATUS_REG &= ~SP_STATUS_SIG4;
-    }
-    if ((RegModValue & SP_SET_SIG4) != 0)
-    {
-        g_Reg->SP_STATUS_REG |= SP_STATUS_SIG4;
-    }
-    if ((RegModValue & SP_CLR_SIG5) != 0)
-    {
-        g_Reg->SP_STATUS_REG &= ~SP_STATUS_SIG5;
-    }
-    if ((RegModValue & SP_SET_SIG5) != 0)
-    {
-        g_Reg->SP_STATUS_REG |= SP_STATUS_SIG5;
-    }
-    if ((RegModValue & SP_CLR_SIG6) != 0)
-    {
-        g_Reg->SP_STATUS_REG &= ~SP_STATUS_SIG6;
-    }
-    if ((RegModValue & SP_SET_SIG6) != 0)
-    {
-        g_Reg->SP_STATUS_REG |= SP_STATUS_SIG6;
-    }
-    if ((RegModValue & SP_CLR_SIG7) != 0)
-    {
-        g_Reg->SP_STATUS_REG &= ~SP_STATUS_SIG7;
-    }
-    if ((RegModValue & SP_SET_SIG7) != 0)
-    {
-        g_Reg->SP_STATUS_REG |= SP_STATUS_SIG7;
-    }
-
-    if ((RegModValue & SP_SET_SIG0) != 0 && g_System->RspAudioSignal())
-    {
-        g_Reg->MI_INTR_REG |= MI_INTR_SP;
-        g_Reg->CheckInterrupts();
-    }
-    //if (*( uint32_t *)(DMEM + 0xFC0) == 1)
-    //{
-    //    ChangeTimer(RspTimer,0x40000);
-    //}
-    //else
-    //{
-    try
-    {
-        g_System->RunRSP();
-    }
-    catch (...)
-    {
-        g_Notify->BreakPoint(__FILE__, __LINE__);
-    }
-    //}
 }
 
 void CMipsMemoryVM::ChangeMiIntrMask()

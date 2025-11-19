@@ -23,13 +23,15 @@ Installer for the latest stable releases are available [here](https://retroachie
 * CPU
   * Intel or AMD processor with at least SSE2 support
 * RAM
-  * 512MB or more
+  * 2GB or more
 * Graphics card
   * DirectX 8 capable (Jabo's Direct3D8)
-  * OpenGL 2.0 capable (3.0+ recommended) (Project64 Video)
+  * OpenGL 3.3 capable (Project64 Video)
   * OpenGL 3.3 capable (GLideN64)
+  * OpenGL 3.3 capable (Angrylion's RDP Plus)
+  * Vulkan 1.1 capable (Parallel-RDP)
 
-<sub>Intel integrated graphics can have issues that are not present with Nvidia and AMD GPU's even when the requirements are met.</sub>
+<sub>Intel integrated graphics can have issues that are not present with Nvidia and AMD GPU's even when the requirements are met. Outdated drivers can also cause issues, so please update them!</sub>
 
 ## Support
 
@@ -55,6 +57,9 @@ Please join our [Discord server](https://discord.gg/dq2E4hE) for support, questi
 Also see the list of [community contributors](https://github.com/project64/project64/contributors).
 
 ## 🔗 Links
+- [Website](https://pj64-emu.com)
+- [Discord](https://discord.gg/Cg3zquF)
+RetroAchievements - 
 - [Website](https://retroachievements.org/)
 - [Discord](https://discord.gg/dq2E4hE)
 

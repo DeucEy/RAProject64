@@ -486,6 +486,7 @@ void CDebuggerUI::OpenStackTraceWindow(void)
     if (m_StackTrace == nullptr)
     {
         m_StackTrace = new CDebugStackTrace(this);
+        g_Settings->SaveBool(Debugger_TrackCPUStepEnded, true);
     }
     m_StackTrace->ShowWindow();
 }
@@ -626,7 +627,7 @@ have_bp:
 
 void CDebuggerUI::HandleCartToRamDMA(void)
 {
-    COpInfo opInfo(R4300iOp::m_Opcode);
+    COpInfo opInfo(g_System->Opcode());
 
     uint32_t dmaRomAddr = g_Reg->PI_CART_ADDR_REG & 0x0FFFFFFF;
     uint32_t dmaRamAddr = g_Reg->PI_DRAM_ADDR_REG | 0x80000000;
@@ -652,7 +653,7 @@ void CDebuggerUI::CPUStepStarted()
 
     if (m_Breakpoints->NumMemLocks() > 0)
     {
-        COpInfo opInfo(R4300iOp::m_Opcode);
+        COpInfo opInfo(g_System->Opcode());
         bool bStoreOp = opInfo.IsStoreCommand();
 
         if (bStoreOp)
@@ -670,8 +671,8 @@ void CDebuggerUI::CPUStepStarted()
     if (m_ScriptSystem->HaveAppCallbacks())
     {
         JSHookCpuStepEnv hookEnv;
-        hookEnv.pc = g_Reg->m_PROGRAM_COUNTER;
-        hookEnv.opInfo = COpInfo(R4300iOp::m_Opcode);
+        hookEnv.pc = (uint32_t)g_Reg->m_PROGRAM_COUNTER;
+        hookEnv.opInfo = COpInfo(g_System->Opcode());
 
         if (m_ScriptSystem->HaveCpuExecCallbacks(hookEnv.pc))
         {
@@ -690,11 +691,11 @@ void CDebuggerUI::CPUStepStarted()
 
     if (CDebugSettings::ExceptionBreakpoints() != 0)
     {
-        uint32_t pc = g_Reg->m_PROGRAM_COUNTER;
+        uint32_t pc = (uint32_t)g_Reg->m_PROGRAM_COUNTER;
 
         if (pc == 0x80000000 || pc == 0x80000080 || pc == 0xA0000100 || pc == 0x80000180)
         {
-            if ((g_Reg->STATUS_REGISTER >> 1) & 3) // If EXL/ERL bits are set
+            if (g_Reg->STATUS_REGISTER.ExceptionLevel != 0 || g_Reg->STATUS_REGISTER.ErrorLevel != 0) // If EXL/ERL bits are set
             {
                 HandleCPUException();
             }
@@ -703,13 +704,11 @@ void CDebuggerUI::CPUStepStarted()
 
     if (m_Breakpoints->HaveRegBP())
     {
-        R4300iInstruction opInfo(g_Reg->m_PROGRAM_COUNTER, R4300iOp::m_Opcode.Value);
+        R4300iInstruction opInfo(g_Reg->m_PROGRAM_COUNTER, g_System->Opcode().Value);
 
         if (m_Breakpoints->HaveAnyGPRWriteBP())
         {
-            uint32_t nReg = 0;
-            opInfo.WritesGPR(nReg);
-
+            uint32_t nReg = opInfo.WritesGPR();
             if (nReg != 0 && m_Breakpoints->HaveGPRWriteBP(nReg))
             {
                 g_Settings->SaveBool(Debugger_SteppingOps, true);
@@ -751,13 +750,13 @@ void CDebuggerUI::CPUStepEnded()
         return;
     }
 
-    R4300iOpcode Opcode = R4300iOp::m_Opcode;
+    R4300iOpcode Opcode = g_System->Opcode();
     uint32_t op = Opcode.op;
     uint32_t funct = Opcode.funct;
 
     if (op == R4300i_JAL || ((op == R4300i_SPECIAL) && (funct == R4300i_SPECIAL_JALR) && (Opcode.rd == 31))) // JAL or JALR RA, x
     {
-        m_StackTrace->PushEntry(g_System->JumpToLocation(), g_Reg->m_PROGRAM_COUNTER);
+        m_StackTrace->PushEntry((uint32_t)g_System->JumpToLocation(), (uint32_t)g_Reg->m_PROGRAM_COUNTER);
     }
     else if (funct == R4300i_SPECIAL_JR && Opcode.rs == 31) // JR RA
     {
@@ -850,6 +849,11 @@ void CDebuggerUI::WaitForStep(void)
     g_Settings->SaveBool(Debugger_WaitingForStep, true);
     m_StepEvent.IsTriggered(SyncEvent::INFINITE_TIMEOUT);
     g_Settings->SaveBool(Debugger_WaitingForStep, false);
+}
+
+void CDebuggerUI::CopyCommands(uint32_t address, uint32_t count)
+{
+    m_CommandsView->CopyCommands(address, count);
 }
 
 void CDebuggerUI::StartAutorunScripts(void)

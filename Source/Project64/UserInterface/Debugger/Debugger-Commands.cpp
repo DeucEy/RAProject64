@@ -62,7 +62,7 @@ CDebugCommandsView::~CDebugCommandsView()
 
 LRESULT CDebugCommandsView::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM /*lParam*/, BOOL & /*bHandled*/)
 {
-    m_StartAddress = g_Reg ? g_Reg->m_PROGRAM_COUNTER : 0x80000000;
+    m_StartAddress = (uint32_t)(g_Reg ? g_Reg->m_PROGRAM_COUNTER : 0x80000000);
 
     g_Settings->RegisterChangeCB(Debugger_WaitingForStep, this, (CSettings::SettingChangedFunc)StaticWaitingForStepChanged);
     g_Settings->RegisterChangeCB(Debugger_SteppingOps, this, (CSettings::SettingChangedFunc)StaticSteppingOpsChanged);
@@ -499,7 +499,7 @@ void CDebugCommandsView::ShowAddress(uint32_t address, bool top, bool bUserInput
         }
 
         m_bIgnorePCChange = true;
-        m_PCEdit.SetValue(g_Reg->m_PROGRAM_COUNTER, DisplayMode::ZeroExtend);
+        m_PCEdit.SetValue((uint32_t)g_Reg->m_PROGRAM_COUNTER, DisplayMode::ZeroExtend);
 
         // Enable buttons
         m_ViewPCButton.EnableWindow(TRUE);
@@ -659,6 +659,133 @@ void CDebugCommandsView::ShowAddress(uint32_t address, bool top, bool bUserInput
     m_CommandList.SetRedraw(TRUE);
 }
 
+void CDebugCommandsView::CopyCommands(uint32_t address, uint32_t count)
+{
+    const int maximumMnemonicLength = 7 + 1; // The + 1 gets us a space after the mnemonic
+    std::string buffer;
+    std::string newline = "\r\n";
+    std::string noteBuffer = "         "; // Used to distance the note from the args visually
+    bool any = false;
+    for (int i = 0; i < count; i++)
+    {
+        uint32_t opAddr = address + i * 4;
+
+        COpInfo OpInfo;
+        R4300iOpcode & OpCode = OpInfo.m_OpCode;
+
+        if (!m_Debugger->DebugLoad_VAddr(opAddr, OpCode.Value))
+        {
+            // Not sure what to do with this
+            continue;
+        }
+
+        if (any) buffer.append(newline);
+        any = true;
+
+        char addrStr[10];
+        sprintf(addrStr, "%08X ", opAddr);
+
+        buffer.append(addrStr);
+
+        R4300iInstruction Instruction(opAddr, OpCode.Value);
+        std::string cmdArgs = Instruction.Param();
+
+        CSymbol jalSymbol;
+
+        // Show subroutine symbol name for JAL target
+        if (OpCode.op == R4300i_JAL)
+        {
+            uint32_t targetAddr = (m_StartAddress & 0xF0000000) | (OpCode.target << 2);
+
+            if (m_Debugger->SymbolTable()->GetSymbolByAddress(targetAddr, &jalSymbol))
+            {
+                cmdArgs = jalSymbol.m_Name;
+            }
+        }
+
+        // Detect reads and writes to mapped registers, cart header data, etc.
+        const char * annotation = nullptr;
+        bool bLoadStoreAnnotation = false;
+
+        CSymbol memSymbol;
+
+        if (OpInfo.IsLoadStoreCommand())
+        {
+            for (int offset = -4; offset > -24; offset -= 4)
+            {
+                R4300iOpcode OpCodeTest;
+
+                if (!m_Debugger->DebugLoad_VAddr(opAddr + offset, OpCodeTest.Value))
+                {
+                    break;
+                }
+
+                if (OpCodeTest.op != R4300i_LUI)
+                {
+                    continue;
+                }
+
+                if (OpCodeTest.rt != OpCode.rs)
+                {
+                    continue;
+                }
+
+                uint32_t memAddr = (OpCodeTest.immediate << 16) + (short)OpCode.offset;
+
+                if (m_Debugger->SymbolTable()->GetSymbolByAddress(memAddr, &memSymbol))
+                {
+                    annotation = memSymbol.m_Name;
+                }
+                else
+                {
+                    annotation = GetDataAddressNotes(memAddr);
+                }
+                break;
+            }
+        }
+
+        if (annotation == nullptr)
+        {
+            annotation = GetCodeAddressNotes(opAddr);
+        }
+        else
+        {
+            bLoadStoreAnnotation = true;
+        }
+
+        std::string instruction = Instruction.Name();
+        while (instruction.length() < maximumMnemonicLength)
+        {
+            instruction.append(" ");
+        }
+
+        buffer.append(instruction);
+        buffer.append(cmdArgs);
+
+        // Show routine symbol name for this address
+        CSymbol pcSymbol;
+        if (m_Debugger->SymbolTable()->GetSymbolByAddress(opAddr, &pcSymbol))
+        {
+            buffer.append(noteBuffer);
+            buffer.append(pcSymbol.m_Name);
+        }
+        else if (annotation != nullptr)
+        {
+            const char * annotationFormat = bLoadStoreAnnotation ? "// (%s)" : "// %s";
+            buffer.append(noteBuffer);
+            buffer.append(stdstr_f(annotationFormat, annotation));
+        }
+    }
+
+    HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, buffer.length() + 1);
+    strncpy((char *)GlobalLock(hMem), buffer.c_str(), buffer.length());
+    GlobalUnlock(hMem);
+    OpenClipboard();
+    EmptyClipboard();
+    SetClipboardData(CF_TEXT, hMem);
+    CloseClipboard();
+}
+
 // Highlight command list items and draw branch arrows
 LRESULT CDebugCommandsView::OnCustomDrawList(NMHDR * pNMHDR)
 {
@@ -681,7 +808,7 @@ LRESULT CDebugCommandsView::OnCustomDrawList(NMHDR * pNMHDR)
     uint32_t nSubItem = pLVCD->iSubItem;
 
     uint32_t address = m_StartAddress + (nItem * 4);
-    uint32_t pc = (g_Reg != nullptr) ? g_Reg->m_PROGRAM_COUNTER : 0;
+    uint32_t pc = (g_Reg != nullptr) ? (uint32_t)g_Reg->m_PROGRAM_COUNTER : 0;
 
     R4300iOpcode pcOpcode;
     if (!m_Debugger->DebugLoad_VAddr(pc, pcOpcode.Value))
@@ -1051,7 +1178,7 @@ void CDebugCommandsView::CPUResume()
 void CDebugCommandsView::CPUStepOver()
 {
     COpInfo opInfo;
-    if (!m_Debugger->DebugLoad_VAddr(g_Reg->m_PROGRAM_COUNTER, opInfo.m_OpCode.Value))
+    if (!m_Debugger->DebugLoad_VAddr((uint32_t)g_Reg->m_PROGRAM_COUNTER, opInfo.m_OpCode.Value))
     {
         return;
     }
@@ -1059,7 +1186,7 @@ void CDebugCommandsView::CPUStepOver()
     if (opInfo.IsJAL())
     {
         // Put temp breakpoints on return address and resume
-        m_Breakpoints->AddExecution(g_Reg->m_PROGRAM_COUNTER + 8, true);
+        m_Breakpoints->AddExecution((uint32_t)g_Reg->m_PROGRAM_COUNTER + 8, true);
         CPUResume();
     }
     else
@@ -1098,7 +1225,7 @@ LRESULT CDebugCommandsView::OnViewPCButton(WORD /*wNotifyCode*/, WORD /*wID*/, H
 {
     if (g_Reg != nullptr && isStepping())
     {
-        ShowAddress(g_Reg->m_PROGRAM_COUNTER, TRUE);
+        ShowAddress((uint32_t)g_Reg->m_PROGRAM_COUNTER, TRUE);
     }
     return FALSE;
 }
@@ -1196,6 +1323,12 @@ LRESULT CDebugCommandsView::OnPopupmenuInsertNOP(WORD /*wNotifyCode*/, WORD /*wI
 {
     EditOp(m_SelectedAddress, 0x00000000);
     ShowAddress(m_StartAddress, TRUE);
+    return FALSE;
+}
+
+LRESULT CDebugCommandsView::OnPopupmenuCopyCommands(WORD /*wNotifyCode*/, WORD /*wID*/, HWND /*hwnd*/, BOOL & /*bHandled*/)
+{
+    m_CopyCommandsDlg.DoModal(m_Debugger, m_SelectedAddress);
     return FALSE;
 }
 
@@ -1523,7 +1656,7 @@ void CDebugCommandsView::WaitingForStepChanged(void)
 {
     if (WaitingForStep())
     {
-        ShowAddress(g_Reg->m_PROGRAM_COUNTER, false);
+        ShowAddress((uint32_t)g_Reg->m_PROGRAM_COUNTER, false);
         m_Debugger->Debug_RefreshStackWindow();
         m_Debugger->Debug_RefreshStackTraceWindow();
         m_StepButton.EnableWindow(true);
