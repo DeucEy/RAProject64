@@ -21,6 +21,7 @@ set Exclude[0]="%base_dir%\Source\Project64-core\Version.h"
 set Exclude[1]="%base_dir%\Source\Project64\UserInterface\resource.h"
 set Exclude[2]="%base_dir%\Source\Project64-rsp-core\Version.h"
 set Exclude[3]="%base_dir%\Source\Project64-rsp\resource.h"
+set Exclude[4]="%base_dir%\Source\Project64-core\RA_BuildVer.h"
 
 set ValidParam=0
 if "%1" == "check" set ValidParam=1
